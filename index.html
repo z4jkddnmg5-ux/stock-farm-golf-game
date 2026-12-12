@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<meta name="theme-color" content="#10231a" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2310231a' stroke='%23c9a45c' stroke-width='2'/%3E%3Ctext x='16' y='21' font-size='13' text-anchor='middle' fill='%23e6c77f' font-family='Georgia'%3ESF%3C/text%3E%3C/svg%3E" />
+<title>Stock Farm Club · Hole 1 Golf</title>
+</head>
+<body>
+<div id="app">
+  <canvas id="game"></canvas>
+  <div id="flash"></div>
+
+  <header id="hud">
+    <div class="row1">
+      <div class="hole"><span class="brand">Stock Farm Club</span><span class="hn">Hole 1 · Par 4</span></div>
+      <div class="stroke"><small>Stroke</small><b id="hud-stroke">1</b></div>
+    </div>
+    <div class="chips">
+      <div class="chip big"><small>To pin</small><b id="hud-dist">—</b></div>
+      <div class="chip"><small>Elev</small><b id="hud-elev">—</b></div>
+      <div class="chip lie"><small>Lie</small><b id="hud-lie" data-lie="tee">Tee</b></div>
+      <div class="chip wind"><small>Wind</small><b><i id="hud-wind-arrow">↑</i><span id="hud-wind-mph">0 mph</span></b></div>
+    </div>
+  </header>
+
+  <aside id="side">
+    <button id="btn-green" class="icon" aria-label="Peek green"><svg viewBox="0 0 24 24"><path d="M7 21V3l10 4-10 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><ellipse cx="9" cy="21" rx="6" ry="1.6" fill="currentColor" opacity=".5"/></svg><span>Green</span></button>
+    <button id="btn-over" class="icon" aria-label="Overhead view"><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z M9 4v14 M15 6v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Map</span></button>
+    <button id="btn-mute" class="icon" aria-label="Mute">🔊</button>
+  </aside>
+
+  <div id="toast" class="hide"></div>
+
+  <footer id="controls">
+    <div id="meter">
+      <div class="zone"></div>
+      <div class="sweet"></div>
+      <div id="meter-fill"></div>
+      <div id="tick" class="hide"></div>
+      <div id="meter-mark" class="hide"></div>
+      <div class="labels"><span>Snap</span><span>Power</span><span>100%</span></div>
+    </div>
+    <div class="bar">
+      <button id="club"><small>Club · tap</small><b id="club-name">Driver</b><span id="club-dist">265 yds</span></button>
+      <button id="aim-l" class="aim" aria-label="Aim left">◀</button>
+      <button id="swing"><span id="swing-label">SWING</span></button>
+      <button id="aim-r" class="aim" aria-label="Aim right">▶</button>
+    </div>
+  </footer>
+
+  <section id="intro" class="overlay">
+    <div class="card">
+      <div class="crest">SF</div>
+      <h1>Stock Farm Club</h1>
+      <p class="sub">Hole 1 · Par 4 · Hamilton, Montana</p>
+      <div class="tees">
+        <button class="tee-chip copper" data-tee="copper">Copper<small>420</small></button>
+        <button class="tee-chip gold on" data-tee="gold">Gold<small>375</small></button>
+        <button class="tee-chip silver" data-tee="silver">Silver<small>350</small></button>
+      </div>
+      <button id="start" class="cta">Start Hole 1</button>
+      <ol class="how">
+        <li><b>Drag</b> to aim</li>
+        <li><b>Tap</b> SWING to start</li>
+        <li><b>Tap</b> to set power</li>
+        <li><b>Tap</b> in the gold line to strike pure</li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="complete" class="overlay hide">
+    <div class="card">
+      <p class="sub">Hole 1 · Par 4</p>
+      <h1 id="res-name">Par</h1>
+      <p id="res-strokes" class="strokes">4 strokes · E</p>
+      <div class="stats">
+        <div><small>Fairway</small><b id="st-fw">—</b></div>
+        <div><small>GIR</small><b id="st-gir">—</b></div>
+        <div><small>Putts</small><b id="st-putts">—</b></div>
+        <div><small>Drive</small><b id="st-drive">—</b></div>
+      </div>
+      <button id="again" class="cta">Play Hole 1 Again</button>
+    </div>
+  </section>
+
+  <div id="loading">Loading Hole 1…</div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
