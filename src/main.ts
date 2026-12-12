@@ -1,3 +1,5 @@
+import "@fontsource/cinzel/500.css";
+import "@fontsource/cinzel/700.css";
 import "./style.css";
 import * as THREE from "three";
 import { Course, SharedTerrain, type HoleData, type SharedData, type Surface, type V3 } from "./course";
@@ -69,6 +71,7 @@ function newWind(): void {
   const deg = Math.random() * 360; // direction the wind blows toward, in world yaw terms
   const r = (deg * Math.PI) / 180, s = mph * 0.44704;
   wind = { mph, deg, x: Math.sin(r) * s, z: -Math.cos(r) * s };
+  if (typeof world !== "undefined" && world) world.setWind(wind.x, wind.z);
 }
 
 async function boot(): Promise<void> {
@@ -276,6 +279,7 @@ function prepareAim(snap = false): void {
   yaw = defaultYaw(d);
   world.setBall(ball);
   world.focusShadow(ball);
+  world.setPuttLine(ball, course.pin);
   world.setFlagPulled(false);
   world.setGreenGrid(clubId === "P" || (lie === "fringe" && d < 30));
   meter.phase = 0; meter.value = 0;
@@ -349,8 +353,51 @@ function aimCamera(snap = false): void {
     const look = Math.min(Math.max(d, 40), club(clubId).carryYd * YD * 0.9);
     const lx = ball.x + dir.x * look, lz = ball.z + dir.z * look;
     const lh = course.inBounds(lx, lz) ? course.heightAt(lx, lz) : by;
-    world.setCamera(new THREE.Vector3(ball.x - dir.x * 9.5, by + 7.6, ball.z - dir.z * 9.5), new THREE.Vector3(lx, lh, lz), snap, 4);
+    const f = frameAddress(dir, lx, lz);
+    world.setCamera(new THREE.Vector3(ball.x - dir.x * f.back + dir.z * f.side, by + f.up, ball.z - dir.z * f.back - dir.x * f.side), new THREE.Vector3(lx + dir.z * f.side * 0.3, lh, lz - dir.x * f.side * 0.3), snap, 4);
   }
+}
+
+/** Address-camera framing: try a few real-world camera spots behind the ball and keep the one where the real
+ *  lidar pines crowd the frame least (trees stay where they are; only the camera moves). */
+function frameAddress(dir: { x: number; z: number }, lx: number, lz: number): { back: number; up: number; side: number } {
+  const cands: { back: number; up: number; side: number }[] = [];
+  for (const back of [9.5, 7.5, 12]) for (const up of [7.6, 10.5, 14]) for (const side of [0, -2.5, 2.5, -4.5, 4.5]) cands.push({ back, up, side });
+  const near = course.trees.filter((t) => Math.hypot(t.x - ball.x, t.z - ball.z) < Math.hypot(lx - ball.x, lz - ball.z) + 20);
+  // sight lines to the landing zone (centre, both edges) and the near fairway
+  const lh = course.inBounds(lx, lz) ? course.heightAt(lx, lz) : ball.y;
+  const tgts: { x: number; y: number; z: number }[] = [];
+  for (const [f, lat] of [[1, 0], [1, -14], [1, 14], [0.55, 0], [0.55, -9], [0.55, 9]] as [number, number][]) {
+    const x = ball.x + (lx - ball.x) * f + dir.z * lat, z = ball.z + (lz - ball.z) * f - dir.x * lat;
+    tgts.push({ x, y: (course.inBounds(x, z) ? course.heightAt(x, z) : lh) + 1, z });
+  }
+  let best = cands[0]!, bestS = Infinity;
+  for (const c of cands) {
+    const cx = ball.x - dir.x * c.back + dir.z * c.side, cz = ball.z - dir.z * c.back - dir.x * c.side, cy = ball.y + c.up;
+    let blocked = 0, n = 0;
+    for (const t of tgts) for (let k = 1; k <= 36; k++) {
+      const f = k / 37, x = cx + (t.x - cx) * f, y = cy + (t.y - cy) * f, z = cz + (t.z - cz) * f;
+      n++;
+      for (const tr of near) {
+        if (Math.abs(tr.x - x) > 8 || Math.abs(tr.z - z) > 8) continue;
+        if (y > tr.y0 + tr.h || y < tr.y0 + tr.h * 0.25) continue;
+        if (Math.hypot(tr.x - x, tr.z - z) < tr.r * (1 - (y - tr.y0) / tr.h * 0.5) + 0.4) { blocked++; break; }
+      }
+    }
+    // big crowns right beside / just ahead of the camera crowd the frame even when the sight lines are open
+    const fx = lx - cx, fz = lz - cz, fl = Math.hypot(fx, fz) || 1, ux = fx / fl, uz = fz / fl;
+    let crowd = 0;
+    for (const tr of near) {
+      const vx = tr.x - cx, vz = tr.z - cz, fwd = vx * ux + vz * uz;
+      if (fwd < 1 || fwd > 30 || tr.y0 + tr.h < cy - 2) continue;
+      const lat = Math.abs(vx * uz - vz * ux), ang = Math.atan(lat / fwd), half = Math.atan((tr.r + 1) / fwd);
+      if (ang - half < 0.55) crowd += half * (1 - Math.min(1, fwd / 30));
+    }
+    const score = blocked / n + crowd * 0.35 + Math.abs(c.side) * 0.012 + Math.abs(c.back - 9.5) * 0.004 + (c.up - 7.6) * 0.006;
+    if (score < bestS) { bestS = score; best = c; }
+  }
+  (window as unknown as { __frame: unknown }).__frame = { ...best, score: +bestS.toFixed(3) };
+  return best;
 }
 
 function refreshPreview(): void {
@@ -497,8 +544,9 @@ function flightTick(dt: number): void {
     const e = r.events[shotEvt++]!;
     if (e.type === "land") {
       landedAt = e.t;
+      if (clubId !== "P") world.markLanding(e.p);
       if (e.surface === "bunker") { sfx.bunker(); world.puff(e.p, "sand"); }
-      else if (e.surface !== "water") { sfx.land(e.surface === "green" ? 0.4 : 0.8); }
+      else if (e.surface !== "water") { sfx.land(e.surface === "green" ? 0.4 : 0.8); if (clubId !== "P" && e.surface !== "green" && e.surface !== "cart") world.puff(e.p, "land"); }
     } else if (e.type === "bounce" && e.surface === "bunker") { sfx.bunker(); world.puff(e.p, "sand"); }
     else if (e.type === "bounce" && e.surface === "cart") sfx.clack();
     else if (e.type === "tree") { sfx.rustle(); world.puff(e.p, "leaves"); }

@@ -20,6 +20,15 @@ A real-time Three.js golf game on the real Front 9 (Holes 1–9, par 36, Hamilto
 - 3 mulligans per round (replay the last shot from the exact pre-shot spot, penalties undone). Restart This Hole (keeps earlier holes + mulligans) or Restart Front 9 (back to Hole 1, 3/3 mulligans).
 - Per-hole GPU resources are disposed on every hole change; shared imagery stays cached.
 
+## Graphics (5 passes on top of the real data)
+1. Light & atmosphere: bright Montana daylight sun + sky fill, soft VSM shadows, physically-motivated sky (deep zenith blue, Belt of Venus, cirrus wisps, dithered), aerial-perspective haze with height falloff shared by sky and every material so the real Bitterroot/Sapphire DEM melts into cool purple-blue distance; rippled reflective ponds; snow on the real peaks above ~2150 m.
+2. Ground craft from the real surface map: mowing stripes along the line of play, crosscut greens and darker collars, blonde fescue wisps, bright bunkers with sun/shade faces and crisp turf lips; textured cup; burgundy Stock Farm flag (readable both sides) streaming with the live wind.
+3. Pines: lit/shaded crown normals, colour families, natural lean, wind sway, pine-straw contact shadows; rustic dark tee markers with brass rings at the real tees; flush 200/150/100 yd plates on the mapped centerline (fairway only).
+4. Ball & shots: dimpled clear-coat ball, screen-stable tracer fading near the camera, apex dot + carry ring, divot/landing/sand/water-spray effects with ripples; calmer Stimp 11 bead grid that highlights the ball-to-cup corridor.
+5. Camera & HUD: address camera searches nearby spots for the clearest real sight line to the landing zone (trees never move); Cinzel type, lighter HUD scrim, brass-edged glass chips.
+
+`node scripts/shots.mjs <base> <prefix> m-tee-1,d-putt-5,...` captures quick visual-QA frames.
+
 ## Scripts
 - `npm run dev` / `npm run build` / `npm test`
 - `node scripts/verify-front9.mjs http://localhost:4317/stock-farm-golf-game/` (after `npx vite preview --port 4317`): tee views, tee shots, mulligan, restart, full 9-hole round, scorecard; screenshots in tmp-verify/
