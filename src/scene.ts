@@ -1,7 +1,7 @@
-// Three.js world: real Hole 1 terrain, surfaces, lidar pines, Bitterroot backdrop, golden-hour light.
+// Three.js world: real Stock Farm Front 9 terrain, surfaces, lidar pines, Bitterroot backdrop, golden-hour light.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { Course, V3 } from "./course";
+import type { Course, EnGrid, V3 } from "./course";
 import { SURFACES } from "./course";
 
 const SUN_DIR = new THREE.Vector3(0.62, 0.36, 0.7).normalize(); // low western golden-hour sun over your right shoulder (the hole plays south)
@@ -35,21 +35,24 @@ export class World {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   readonly sun: THREE.DirectionalLight;
-  readonly course: Course;
+  course: Course;
+  /** everything that belongs to the current hole; disposed on hole change */
+  private hole = new THREE.Group();
+  private holeH = 0;
   readonly ball: THREE.Mesh;
   private ballGlow: THREE.Mesh;
   private flag = new THREE.Group();
-  private cloth: THREE.Mesh;
-  private clothBase: Float32Array;
+  private cloth!: THREE.Mesh;
+  private clothBase!: Float32Array;
   private flagPull = 0;
   private flagPullTarget = 0;
   private tracer: THREE.Mesh;
   private tracerPts: THREE.Vector3[] = [];
   private previewDots: THREE.Points;
   private targetRing: THREE.Mesh;
-  private beads: THREE.Points;
-  private gridLines: THREE.LineSegments;
-  private beadMat: THREE.ShaderMaterial;
+  private beads!: THREE.Points;
+  private gridLines!: THREE.LineSegments;
+  private beadMat!: THREE.ShaderMaterial;
   private puffTex: THREE.Texture | null = null;
   private particles: { pts: THREE.Points; vel: Float32Array; life: number; max: number }[] = [];
   private camPos = new THREE.Vector3();
@@ -61,13 +64,19 @@ export class World {
   private greenGridTarget = 0;
   private time = 0;
 
-  readonly ready: Promise<void>;
+  ready: Promise<void>;
+  private shared = new Map<string, { tex: THREE.Texture; done: Promise<void> }>();
   private loads: Promise<unknown>[] = [];
   private loader = new THREE.TextureLoader();
-  private tex(path: string, srgb = true): THREE.Texture {
+  /** shared = cached for the whole round (mid / backdrop / pines); otherwise owned by the current hole and disposed with it */
+  private tex(path: string, srgb = true, shared = false): THREE.Texture {
+    const hit = this.shared.get(path);
+    if (hit) { this.loads.push(hit.done); return hit.tex; }
     let done!: () => void;
-    this.loads.push(new Promise<void>((res) => { done = res; }));
+    const p = new Promise<void>((res) => { done = res; });
+    this.loads.push(p);
     const t = this.loader.load(import.meta.env.BASE_URL + path, () => done(), undefined, () => done());
+    if (shared) { t.userData.shared = true; this.shared.set(path, { tex: t, done: p }); }
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     return t;
@@ -98,14 +107,7 @@ export class World {
     this.scene.add(this.sun, this.sun.target);
 
     this.buildSky();
-    this.buildTerrain();
-    this.buildGreenPatch();
-    this.buildMid();
-    this.buildBackdrop();
-    this.buildTrees();
-    this.buildTeeMarkers();
-    const cupFlag = this.buildFlag();
-    this.cloth = cupFlag.cloth; this.clothBase = cupFlag.base;
+    this.scene.add(this.hole);
 
     const ballMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.35, emissive: new THREE.Color("#ffffff"), emissiveIntensity: 0.25 });
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), ballMat);
@@ -134,9 +136,6 @@ export class World {
     this.targetRing.renderOrder = 3;
     this.scene.add(this.targetRing);
 
-    const g = this.buildGreenGrid();
-    this.beads = g.beads; this.gridLines = g.lines; this.beadMat = g.mat;
-    this.buildWater();
     // soft contact shadow under the ball at address
     const cs = document.createElement("canvas"); cs.width = cs.height = 64;
     const cx = cs.getContext("2d")!; const gr = cx.createRadialGradient(32, 32, 0, 32, 32, 31);
@@ -150,7 +149,50 @@ export class World {
     const skyScene = new THREE.Scene(); skyScene.add((this as unknown as { sky: THREE.Mesh }).sky.clone());
     this.scene.environment = pm.fromScene(skyScene, 0, 1, 100000).texture;
     this.scene.environmentIntensity = 0.35;
+    this.ready = this.loadHole(course);
+  }
+
+  /** Swap in another hole: dispose every per-hole geometry / material / texture (shared imagery stays cached), then build the new one. */
+  loadHole(course: Course): Promise<void> {
+    this.disposeHole();
+    this.course = course;
+    this.loads = [];
+    this.flag = new THREE.Group();
+    this.flagPull = this.flagPullTarget = 0;
+    this.buildTerrain();
+    this.buildGreenPatch();
+    this.buildMid();
+    this.buildBackdrop();
+    this.buildTrees();
+    this.buildTeeMarkers();
+    const cupFlag = this.buildFlag();
+    this.cloth = cupFlag.cloth; this.clothBase = cupFlag.base;
+    const g = this.buildGreenGrid();
+    this.beads = g.beads; this.gridLines = g.lines; this.beadMat = g.mat;
+    if (this.holeH) this.beadMat.uniforms.uScale!.value = this.holeH;
+    this.buildWater();
+    this.clearTracer();
+    this.showPreview(null, null);
     this.ready = Promise.all(this.loads).then(() => undefined);
+    return this.ready;
+  }
+
+  private disposeHole(): void {
+    const mats = new Set<THREE.Material>();
+    this.hole.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      const mm = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (mm) (Array.isArray(mm) ? mm : [mm]).forEach((x) => mats.add(x));
+      if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
+    });
+    for (const m of mats) {
+      for (const v of Object.values(m)) if (v instanceof THREE.Texture && !v.userData.shared) v.dispose();
+      m.dispose();
+    }
+    this.hole.clear();
+    for (const p of this.particles) { this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); }
+    this.particles = [];
   }
 
   private buildWater(): void {
@@ -167,7 +209,7 @@ export class World {
     if (!pos.length) return;
     const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
     const mat = new THREE.MeshStandardMaterial({ color: "#284852", roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.82, envMapIntensity: 2.2 });
-    this.scene.add(new THREE.Mesh(geo, mat));
+    this.hole.add(new THREE.Mesh(geo, mat));
   }
 
   private dotTexture(): THREE.Texture {
@@ -268,13 +310,13 @@ export class World {
     geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const tex = this.tex("tex/hole1-naip.jpg");
+    const tex = this.tex(c.data.naip);
     // photo texture already carries its light: keep the material albedo low so sun + sky don't wash it out
     this.terrainMat = new THREE.MeshStandardMaterial({ map: tex, color: new THREE.Color(0.6, 0.6, 0.6), roughness: 0.95, metalness: 0, envMapIntensity: 0.15 });
     this.addGrain(this.terrainMat, 1);
     const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.receiveShadow = true;
-    this.scene.add(mesh);
+    this.hole.add(mesh);
   }
 
   private buildGreenPatch(): void {
@@ -301,82 +343,53 @@ export class World {
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.receiveShadow = true;
-    this.scene.add(mesh);
+    this.hole.add(mesh);
   }
 
-  private gridMesh(u0: number, v0: number, step: number, nu: number, nv: number, height: (u: number, v: number) => number, color: (u: number, v: number, h: number, slope: number) => THREE.Color, texPath?: string): THREE.Mesh {
-    const pos = new Float32Array(nu * nv * 3), col = new Float32Array(nu * nv * 3), uvs = new Float32Array(nu * nv * 2);
-    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const k = j * nu + i; uvs[k * 2] = i / (nu - 1); uvs[k * 2 + 1] = j / (nv - 1); }
-    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
-      const u = u0 + i * step, v = v0 + j * step, k = j * nu + i;
-      pos[k * 3] = u; pos[k * 3 + 1] = height(u, v); pos[k * 3 + 2] = -v;
-    }
+  /** Mesh over a shared north-up E/N grid, placed into the current hole's game frame. */
+  private gridMeshEN(gd: EnGrid, height: (x: number, z: number) => number): THREE.Mesh {
+    const nu = gd.nu, nv = gd.nv, c = this.course;
+    const pos = new Float32Array(nu * nv * 3), uvs = new Float32Array(nu * nv * 2);
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
       const k = j * nu + i;
-      const hx = pos[(j * nu + Math.min(nu - 1, i + 1)) * 3 + 1]! - pos[(j * nu + Math.max(0, i - 1)) * 3 + 1]!;
-      const hz = pos[(Math.min(nv - 1, j + 1) * nu + i) * 3 + 1]! - pos[(Math.max(0, j - 1) * nu + i) * 3 + 1]!;
-      const slope = Math.hypot(hx, hz) / (2 * step);
-      const cc = color(pos[k * 3]!, -pos[k * 3 + 2]!, pos[k * 3 + 1]!, slope);
-      col[k * 3] = cc.r; col[k * 3 + 1] = cc.g; col[k * 3 + 2] = cc.b;
+      const p = c.fromEN(gd.e0 + i * gd.step, gd.n0 + j * gd.step);
+      pos[k * 3] = p.x; pos[k * 3 + 1] = height(p.x, p.z); pos[k * 3 + 2] = p.z;
+      uvs[k * 2] = i / (nu - 1); uvs[k * 2 + 1] = j / (nv - 1);
     }
-    const idx: number[] = [];
+    const idx = new Uint32Array((nu - 1) * (nv - 1) * 6);
+    let q = 0;
     for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nu - 1; i++) {
       const a = j * nu + i, b = a + 1, cc = a + nu, d = cc + 1;
-      idx.push(a, b, cc, b, d, cc);
+      idx[q++] = a; idx[q++] = b; idx[q++] = cc; idx[q++] = b; idx[q++] = d; idx[q++] = cc;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
     geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-    geo.setIndex(idx);
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeVertexNormals();
-    if (texPath) {
-      // real imagery, with snow / rock tinting kept from the vertex colours only on the high peaks
-      return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: this.tex(texPath), color: new THREE.Color(0.56, 0.56, 0.56) }));
-    }
-    return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
-  }
-
-  private landColor(u: number, v: number, h: number, slope: number): THREE.Color {
-    const n = vnoise(u * 0.004, v * 0.004) * 0.7 + vnoise(u * 0.03, v * 0.03) * 0.3;
-    const valley = new THREE.Color("#8f8150").lerp(new THREE.Color("#6d7a3a"), n * 0.6);
-    const forest = new THREE.Color("#2c3b25").lerp(new THREE.Color("#3e4a2c"), n);
-    const rock = new THREE.Color("#7b7468");
-    const snow = new THREE.Color("#eef1f4");
-    const abs = h; // metres above the tee (tee ~1,251 m)
-    let c = valley.clone();
-    const f = Math.min(1, Math.max(0, (abs - 70) / 160)) * (0.55 + 0.45 * Math.min(1, slope * 3));
-    c.lerp(forest, f);
-    if (abs > 1050) c.lerp(rock, Math.min(1, (abs - 1050) / 220) * 0.7);
-    if (abs > 1180) c.lerp(snow, Math.min(1, (abs - 1180) / 160) * (slope > 1.2 ? 0.5 : 0.92));
-    return c;
+    // real imagery; photo already carries its light, so keep the albedo low
+    return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: this.tex(gd.tex, true, true), color: new THREE.Color(0.56, 0.56, 0.56) }));
   }
 
   private buildMid(): void {
-    const c = this.course, m = c.data.mid, b = c.bounds;
-    const mesh = this.gridMesh(m.u0, m.v0, m.step, m.nu, m.nv, (u, v) => {
-      const z = -v;
-      if (u > b.minX + 6 && u < b.maxX - 6 && z > b.minZ + 6 && z < b.maxZ - 6) return c.heightAt(u, z) - 2.5;
-      return c.midAt(u, z) - 0.25;
-    }, (u, v, h, sl) => this.landColor(u, v, h, sl), "tex/mid.jpg");
+    const c = this.course, b = c.bounds;
+    const mesh = this.gridMeshEN(c.shared.data.mid, (x, z) => {
+      if (x > b.minX + 6 && x < b.maxX - 6 && z > b.minZ + 6 && z < b.maxZ - 6) return c.heightAt(x, z) - 2.5;
+      return c.midAt(x, z) - 0.25;
+    });
     mesh.receiveShadow = true;
-    this.scene.add(mesh);
+    this.hole.add(mesh);
   }
 
   private buildBackdrop(): void {
-    const c = this.course, bd = c.data.backdrop;
-    const mesh = this.gridMesh(bd.u0, bd.v0, bd.step, bd.nu, bd.nv, (u, v) => {
-      const z = -v;
-      const m = c.data.mid;
-      if (u > m.u0 + 30 && u < m.u0 + (m.nu - 1) * m.step - 30 && v > m.v0 + 30 && v < m.v0 + (m.nv - 1) * m.step - 30) return c.midAt(u, z) - 8;
-      return c.backdropAt(u, z);
-    }, (u, v, h, sl) => this.landColor(u, v, h, sl), "tex/backdrop.jpg");
-    this.scene.add(mesh);
+    const c = this.course;
+    const mesh = this.gridMeshEN(c.shared.data.backdrop, (x, z) => (c.inMid(x, z, 30) ? c.midAt(x, z) - 8 : c.backdropAt(x, z)));
+    this.hole.add(mesh);
   }
 
   private buildTrees(): void {
     const c = this.course;
-    const atlas = this.tex("tex/pines.webp");
+    const atlas = this.tex("tex/pines.webp", true, true);
     atlas.generateMipmaps = true;
     // three vertical cards at 60 degrees: reads as a full crown from every side
     const card = (variant: number) => {
@@ -392,7 +405,10 @@ export class World {
       return mergeGeometries(parts)!;
     };
     const mat = new THREE.MeshLambertMaterial({ map: atlas, alphaTest: 0.42, side: THREE.DoubleSide, alphaToCoverage: true, color: new THREE.Color(0.85, 0.85, 0.85) });
-    const all = [...c.trees, ...c.farTrees];
+    // keep the address camera (9.5 m behind each tee, looking at the pin) clear of foliage cards; physics still uses every tree
+    const cams = c.data.tees.map((t) => { const l = Math.hypot(c.pin.x - t.u, c.pin.z + t.v) || 1; return { x: t.u - ((c.pin.x - t.u) / l) * 9.5, z: -t.v - ((c.pin.z + t.v) / l) * 9.5 }; });
+    const clear = (t: { x: number; z: number; h: number }) => cams.every((q) => Math.hypot(t.x - q.x, t.z - q.z) > Math.max(5, t.h * 0.35));
+    const all = [...c.trees.filter(clear), ...c.farTrees];
     for (let v = 0; v < 3; v++) {
       const list = all.filter((t) => Math.floor(hash2(t.x * 1.7, t.z * 0.3) * 3) === v);
       if (!list.length) continue;
@@ -409,7 +425,7 @@ export class World {
       });
       im.instanceMatrix.needsUpdate = true;
       im.castShadow = false; // NAIP already carries the real tree shadows
-      this.scene.add(im);
+      this.hole.add(im);
     }
   }
 
@@ -422,7 +438,7 @@ export class World {
         const m = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 10), new THREE.MeshStandardMaterial({ color: colors[t.id] ?? "#ddd", roughness: 0.3, metalness: 0.6 }));
         m.position.set(x, c.heightAt(x, z) + 0.07, z);
         m.castShadow = true;
-        this.scene.add(m);
+        this.hole.add(m);
       }
     }
   }
@@ -435,7 +451,7 @@ export class World {
     cup.lookAt(p.x + n.x, p.y + 0.012 + n.y, p.z + n.z);
     const liner = new THREE.Mesh(new THREE.RingGeometry(0.073, 0.085, 32), new THREE.MeshBasicMaterial({ color: "#f3efe4" }));
     liner.position.copy(cup.position); liner.quaternion.copy(cup.quaternion); liner.position.y += 0.001;
-    this.scene.add(cup, liner);
+    this.hole.add(cup, liner);
     const burgundy = new THREE.MeshStandardMaterial({ color: "#7a1f2b", roughness: 0.45, metalness: 0.1, transparent: true });
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.3, 10), burgundy);
     pole.position.y = 1.15; pole.castShadow = true;
@@ -446,14 +462,14 @@ export class World {
     cloth.position.set(0.03, 2.0, 0); cloth.castShadow = true;
     // brass "1"
     const lc = document.createElement("canvas"); lc.width = 128; lc.height = 80;
-    const lx = lc.getContext("2d")!; lx.fillStyle = "#e6c77f"; lx.font = "bold 64px Georgia, serif"; lx.textAlign = "center"; lx.textBaseline = "middle"; lx.fillText("1", 64, 44);
+    const lx = lc.getContext("2d")!; lx.fillStyle = "#e6c77f"; lx.font = "bold 64px Georgia, serif"; lx.textAlign = "center"; lx.textBaseline = "middle"; lx.fillText(String(c.data.hole), 64, 44);
     const lt = new THREE.CanvasTexture(lc); lt.colorSpace = THREE.SRGBColorSpace;
     const label = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.19), new THREE.MeshBasicMaterial({ map: lt, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
     label.position.set(0.4, 0, 0.01);
     cloth.add(label);
     this.flag.add(pole, ferrule, cloth);
     this.flag.position.set(p.x, p.y, p.z);
-    this.scene.add(this.flag);
+    this.hole.add(this.flag);
     return { cloth, base: Float32Array.from(cg.attributes.position!.array as Float32Array) };
   }
 
@@ -536,7 +552,7 @@ export class World {
     lg.setAttribute("color", new THREE.Float32BufferAttribute(lc, 3));
     const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, fog: false }));
     lines.renderOrder = 3;
-    this.scene.add(lines, beads);
+    this.hole.add(lines, beads);
     return { beads, lines, mat };
   }
 
@@ -546,7 +562,8 @@ export class World {
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 0.8 ? 62 : 50;
     this.camera.updateProjectionMatrix();
-    this.beadMat.uniforms.uScale!.value = h * this.renderer.getPixelRatio() / 40;
+    this.holeH = h * this.renderer.getPixelRatio() / 40;
+    this.beadMat.uniforms.uScale!.value = this.holeH;
   }
   setBall(p: V3): void { this.ball.position.set(p.x, p.y + 0.021, p.z); }
   setFlagPulled(pulled: boolean): void { this.flagPullTarget = pulled ? 1 : 0; }

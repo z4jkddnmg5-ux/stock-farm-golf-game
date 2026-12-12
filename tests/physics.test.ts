@@ -1,10 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { Course, type HoleData } from "../src/course";
+import { Course, SharedTerrain, type HoleData, type SharedData } from "../src/course";
 import { simulateShot, autoSelectClub, recommendPower, club, YD, flatCourse, yawTo, CLUBS, stimpMu, CUP_R, type CourseLike } from "../src/physics";
 
-const data = JSON.parse(readFileSync(new URL("../public/hole1-data.json", import.meta.url), "utf8")) as HoleData;
-const course = new Course(data);
+const data = JSON.parse(readFileSync(new URL("../public/holes/hole-1.json", import.meta.url), "utf8")) as HoleData;
+const shared = new SharedTerrain(JSON.parse(readFileSync(new URL("../public/holes/course-shared.json", import.meta.url), "utf8")) as SharedData);
+const course = new Course(data, shared);
 const tee = course.teePos("gold");
 const calm = { x: 0, z: 0 };
 
@@ -13,7 +14,8 @@ describe("real Hole 1 terrain", () => {
     const d = Math.hypot(course.pin.x - tee.x, course.pin.z - tee.z) / YD;
     expect(d).toBeGreaterThan(365); expect(d).toBeLessThan(380);
     expect(data.par).toBe(4);
-    expect(course.pin.y).toBeLessThan(tee.y - 10); // real 3DEP drop of ~16 m
+    expect(course.pin.y).toBeLessThan(tee.y - 4); // real 3DEP drop of ~6 m (19 ft), cross-checked against the lidar green + 10 m 3DEP grid
+    expect(course.pin.y).toBeGreaterThan(tee.y - 8);
     expect(tee.y).toBeCloseTo(0, 0);
   });
   it("classifies the real surfaces", () => {

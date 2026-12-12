@@ -1,4 +1,4 @@
-// Real Stock Farm Club Hole 1 data: decoding + terrain / surface / green samplers.
+// Real Stock Farm Club Front 9 hole data: decoding + terrain / surface / green samplers.
 // World frame (three.js): x = metres right of the Gold tee -> pin line, y = metres above the Gold tee,
 // z = -(metres from the Gold tee toward the pin). So the hole plays toward -Z.
 
@@ -7,9 +7,12 @@ export const SURFACES: Surface[] = ["native", "rough", "fairway", "tee", "green"
 
 export interface Grid { u0: number; v0: number; step: number; nu: number; nv: number; scale?: number; h?: string }
 export interface TeeBox { id: string; name: string; cardYards: number; u: number; v: number; h: number; default: boolean }
+/** North-up grid in course E/N metres (row 0 = south), heights relative to the course datum z0. */
+export interface EnGrid { e0: number; n0: number; step: number; nu: number; nv: number; scale: number; h: string; tex: string }
+export interface SharedData { z0: number; mid: EnGrid; backdrop: EnGrid }
 export interface HoleData {
-  hole: number; par: number; course: string; place: string;
-  frame: { headingDeg: number; goldTeeElevM: number };
+  hole: number; par: number; strokeIndex?: number; course: string; place: string; naip: string;
+  frame: { headingDeg: number; goldTeeElevM: number; teeEN: [number, number]; fwd: [number, number]; zTee: number };
   terrain: Grid & { h: string; scale: number };
   surface: Grid & { rle: string; classes: string[] };
   green: Grid & { h: string; scale: number; ring: [number, number][]; stimp: number; stats: { meanPercent: number; maxPercent: number; fallBearing: number } };
@@ -17,8 +20,18 @@ export interface HoleData {
   tees: TeeBox[];
   centerline: [number, number][];
   trees: { scale: number; near: number[]; far: number[]; farH: number[] };
-  backdrop: Grid & { h: string; scale: number };
-  mid: Grid & { h: string; scale: number };
+}
+
+/** Course-wide surroundings (10 m mid ring + Bitterroot / Sapphire backdrop), decoded once and shared by every hole. */
+export class SharedTerrain {
+  readonly data: SharedData;
+  readonly midH: Float32Array;
+  readonly backdropH: Float32Array;
+  constructor(d: SharedData) {
+    this.data = d;
+    this.midH = decodeI16(d.mid.h, d.mid.scale);
+    this.backdropH = decodeI16(d.backdrop.h, d.backdrop.scale);
+  }
 }
 
 export interface V3 { x: number; y: number; z: number }
@@ -69,8 +82,7 @@ export class Course {
   readonly classes: Uint8Array;
   readonly bunkerW: Float32Array;
   readonly greenH: Float32Array;
-  readonly backdropH: Float32Array;
-  readonly midH: Float32Array;
+  readonly shared: SharedTerrain;
   readonly trees: Tree[] = [];
   readonly farTrees: Tree[] = [];
   readonly pin: V3;
@@ -78,15 +90,14 @@ export class Course {
   private hash = new Map<number, Tree[]>();
   private readonly HC = 8;
 
-  constructor(d: HoleData) {
+  constructor(d: HoleData, shared: SharedTerrain) {
     this.data = d;
+    this.shared = shared;
     this.terrainH = decodeI16(d.terrain.h, d.terrain.scale);
     this.classes = decodeRle(d.surface.rle, d.surface.nu * d.surface.nv);
     this.bunkerW = new Float32Array(this.classes.length);
     for (let i = 0; i < this.classes.length; i++) this.bunkerW[i] = this.classes[i] === 6 ? 1 : 0;
     this.greenH = decodeI16(d.green.h, d.green.scale);
-    this.backdropH = decodeI16(d.backdrop.h, d.backdrop.scale);
-    this.midH = decodeI16(d.mid.h, d.mid.scale);
     const t = d.terrain;
     this.bounds = { minX: t.u0, maxX: t.u0 + (t.nu - 1) * t.step, minZ: -(t.v0 + (t.nv - 1) * t.step), maxZ: -t.v0 };
     const s = d.trees.scale;
@@ -167,16 +178,29 @@ export class Course {
     const t = this.data.tees.find((tt) => tt.id === id) ?? this.data.tees.find((tt) => tt.default)!;
     return { x: t.u, y: this.heightAt(t.u, -t.v), z: -t.v };
   }
-  midAt(x: number, z: number): number {
-    const b = this.data.mid;
-    return bilinear(this.midH, b.nu, b.nv, (x - b.u0) / b.step, (-z - b.v0) / b.step);
+  /** game frame -> course E/N metres */
+  toEN(x: number, z: number): { e: number; n: number } {
+    const [te, tn] = this.data.frame.teeEN, [fx, fy] = this.data.frame.fwd;
+    const u = x, v = -z;
+    return { e: te + u * fy + v * fx, n: tn - u * fx + v * fy };
   }
-  inMid(x: number, z: number): boolean {
-    const b = this.data.mid;
-    return x > b.u0 && x < b.u0 + (b.nu - 1) * b.step && -z > b.v0 && -z < b.v0 + (b.nv - 1) * b.step;
+  /** course E/N metres -> game frame */
+  fromEN(e: number, n: number): { x: number; z: number } {
+    const [te, tn] = this.data.frame.teeEN, [fx, fy] = this.data.frame.fwd;
+    const de = e - te, dn = n - tn;
+    return { x: de * fy - dn * fx, z: -(de * fx + dn * fy) };
+  }
+  midAt(x: number, z: number): number {
+    const b = this.shared.data.mid, p = this.toEN(x, z);
+    return bilinear(this.shared.midH, b.nu, b.nv, (p.e - b.e0) / b.step, (p.n - b.n0) / b.step) - this.data.frame.zTee;
+  }
+  inMid(x: number, z: number, margin = 0): boolean {
+    const b = this.shared.data.mid, p = this.toEN(x, z);
+    return p.e > b.e0 + margin && p.e < b.e0 + (b.nu - 1) * b.step - margin && p.n > b.n0 + margin && p.n < b.n0 + (b.nv - 1) * b.step - margin;
   }
   backdropAt(x: number, z: number): number {
-    const b = this.data.backdrop;
-    return bilinear(this.backdropH, b.nu, b.nv, (x - b.u0) / b.step, (-z - b.v0) / b.step);
+    const b = this.shared.data.backdrop, p = this.toEN(x, z);
+    const h = bilinear(this.shared.backdropH, b.nu, b.nv, (p.e - b.e0) / b.step, (p.n - b.n0) / b.step) - this.data.frame.zTee;
+    return h - ((x * x + z * z) / (2 * 6371000)) * 0.87; // earth curvature (with refraction) as seen from the hole
   }
 }
