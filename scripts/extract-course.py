@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract real Stock Farm Club Front 9 (Holes 1-9) data + imagery for the game.
+"""Extract real Stock Farm Club 18 holes (Front 9 Holes 1-9 + Back 9 Holes 10-18) data + imagery for the game.
 
 Per hole -> public/holes/hole-{n}.json and public/tex/hole{n}-naip.jpg
 Shared   -> public/holes/course-shared.json (10 m mid-ring + 300 m Bitterroot/Sapphire backdrop heights, north-up E/N grids)
@@ -14,7 +14,7 @@ Sources (read-only):
   /workspace/stockfarm-vr/web/public/elevation/hole-{n}.json                 - mapped tee boxes + centerlines
   /workspace/andrew-tanners-stock-farm/data/scorecards/stock-farm.json       - par, stroke index, Copper/Gold/Silver card yardages
   /workspace/andrew-tanners-stock-farm/data/terrain/stock-farm               - NAIP imagery + 10/50 m DEM / imagery for the surroundings
-Run with: /workspace/golf-app-design/prerender/pyenv/bin/python scripts/extract-front9.py [holes...]
+Run with: /workspace/golf-app-design/prerender/pyenv/bin/python scripts/extract-course.py [holes...]
 """
 import sys, json, base64, math, os
 import numpy as np, cv2
@@ -28,7 +28,7 @@ sys.path.insert(0, PR + "/scripts")
 from geo import Frame, lonlat_to_merc
 from pyproj import Transformer
 
-HOLES = [int(a) for a in sys.argv[1:]] or list(range(1, 10))
+HOLES = [int(a) for a in sys.argv[1:]] or list(range(1, 19))
 os.makedirs("public/holes", exist_ok=True); os.makedirs("public/tex", exist_ok=True); os.makedirs("tmp-verify", exist_ok=True)
 def rdir(n): return PR + ("/renders/v6-3d-hole-1" if n == 1 else f"/renders/v6f9-hole-{n}")
 def cfg_of(n): return json.load(open(PR + "/configs/v5-hole-1.json" if n == 1 else rdir(n) + "/cfg.json"))
@@ -122,7 +122,7 @@ def save(rgb, path, q):
 
 TREES = np.load(PR + "/data-course/trees.npz")  # course-wide lidar canopy
 TEE_ORDER = [("copper", "Copper"), ("gold", "Gold"), ("silver", "Silver")]
-manifest = {"course": "Stock Farm Club", "place": "Hamilton, Montana", "designer": SC.get("designer"), "nine": "Front 9", "holes": []}
+manifest = {"course": "Stock Farm Club", "place": "Hamilton, Montana", "designer": SC.get("designer"), "nine": "Full 18", "holes": []}
 corridors_en = []
 
 def extract(n):
@@ -284,7 +284,7 @@ def bake_naip(n, D, S, G, toEN):
 for n in HOLES: extract(n)
 
 # ---------- shared surroundings (north-up E/N grids, only when extracting the whole nine) ----------
-if len(HOLES) == 9:
+if len(HOLES) == 18:
     allc = np.vstack(corridors_en)
     ME0 = 10 * math.floor((allc[:, 0].min() - 650) / 10); ME1 = 10 * math.ceil((allc[:, 0].max() + 650) / 10)
     MN0 = 10 * math.floor((allc[:, 1].min() - 650) / 10); MN1 = 10 * math.ceil((allc[:, 1].max() + 650) / 10)
@@ -320,5 +320,5 @@ if len(HOLES) == 9:
     save(cv2.resize(grade(n_ * w + w_ * (1 - w), sat=1.1), (1500, 1500), interpolation=cv2.INTER_AREA), "public/tex/backdrop.jpg", 78)
     manifest["shared"] = "holes/course-shared.json"
     manifest["sources"] = ["USGS 3DEP lidar DEM", "OpenStreetMap course features", "USDA NAIP imagery", "USGS 3DEP lidar canopy", "MSGA scorecard (SFC-Scorecard-8-28-23) / USGA NCRDB"]
-    json.dump(manifest, open("public/front9-manifest.json", "w"), indent=1)
+    json.dump(manifest, open("public/course-manifest.json", "w"), indent=1)
     print("manifest", [(h["hole"], h["par"], h["tees"]["gold"]) for h in manifest["holes"]])

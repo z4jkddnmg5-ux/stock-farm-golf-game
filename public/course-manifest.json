@@ -2,7 +2,7 @@
  "course": "Stock Farm Club",
  "place": "Hamilton, Montana",
  "designer": "Tom Fazio",
- "nine": "Front 9",
+ "nine": "Full 18",
  "holes": [
   {
    "hole": 1,
@@ -120,6 +120,123 @@
     "silver": 375
    },
    "elevChangeFt": 9.0
+  },
+  {
+   "hole": 10,
+   "par": 4,
+   "strokeIndex": 4,
+   "data": "holes/hole-10.json",
+   "naip": "tex/hole10-naip.jpg",
+   "tees": {
+    "copper": 445,
+    "gold": 385,
+    "silver": 355
+   },
+   "elevChangeFt": -44.6
+  },
+  {
+   "hole": 11,
+   "par": 4,
+   "strokeIndex": 12,
+   "data": "holes/hole-11.json",
+   "naip": "tex/hole11-naip.jpg",
+   "tees": {
+    "copper": 340,
+    "gold": 340,
+    "silver": 310
+   },
+   "elevChangeFt": -40.7
+  },
+  {
+   "hole": 12,
+   "par": 3,
+   "strokeIndex": 18,
+   "data": "holes/hole-12.json",
+   "naip": "tex/hole12-naip.jpg",
+   "tees": {
+    "copper": 165,
+    "gold": 145,
+    "silver": 145
+   },
+   "elevChangeFt": -33.3
+  },
+  {
+   "hole": 13,
+   "par": 5,
+   "strokeIndex": 6,
+   "data": "holes/hole-13.json",
+   "naip": "tex/hole13-naip.jpg",
+   "tees": {
+    "copper": 525,
+    "gold": 470,
+    "silver": 440
+   },
+   "elevChangeFt": 37.1
+  },
+  {
+   "hole": 14,
+   "par": 4,
+   "strokeIndex": 2,
+   "data": "holes/hole-14.json",
+   "naip": "tex/hole14-naip.jpg",
+   "tees": {
+    "copper": 405,
+    "gold": 385,
+    "silver": 375
+   },
+   "elevChangeFt": 28.9
+  },
+  {
+   "hole": 15,
+   "par": 4,
+   "strokeIndex": 14,
+   "data": "holes/hole-15.json",
+   "naip": "tex/hole15-naip.jpg",
+   "tees": {
+    "copper": 340,
+    "gold": 330,
+    "silver": 305
+   },
+   "elevChangeFt": 12.4
+  },
+  {
+   "hole": 16,
+   "par": 5,
+   "strokeIndex": 8,
+   "data": "holes/hole-16.json",
+   "naip": "tex/hole16-naip.jpg",
+   "tees": {
+    "copper": 495,
+    "gold": 460,
+    "silver": 420
+   },
+   "elevChangeFt": 45.5
+  },
+  {
+   "hole": 17,
+   "par": 3,
+   "strokeIndex": 16,
+   "data": "holes/hole-17.json",
+   "naip": "tex/hole17-naip.jpg",
+   "tees": {
+    "copper": 160,
+    "gold": 150,
+    "silver": 150
+   },
+   "elevChangeFt": 12.4
+  },
+  {
+   "hole": 18,
+   "par": 4,
+   "strokeIndex": 10,
+   "data": "holes/hole-18.json",
+   "naip": "tex/hole18-naip.jpg",
+   "tees": {
+    "copper": 415,
+    "gold": 405,
+    "silver": 370
+   },
+   "elevChangeFt": -49.7
   }
  ],
  "shared": "holes/course-shared.json",

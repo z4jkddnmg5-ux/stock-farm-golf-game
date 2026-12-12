@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { Round, MULLIGANS_PER_ROUND, fmtToPar, type ShotSnapshot } from "../src/round";
+import { Round, MULLIGANS_PER_ROUND, fmtToPar, nineOf, type ShotSnapshot } from "../src/round";
 import { newStats } from "../src/scoring";
 
-const PARS = [4, 4, 4, 4, 3, 5, 3, 5, 4];
+const F9 = [4, 4, 4, 4, 3, 5, 3, 5, 4];
+const PARS = [...F9, 4, 4, 3, 5, 4, 4, 5, 3, 4];
 const snap = (o: Partial<ShotSnapshot> = {}): ShotSnapshot => ({ ball: { x: 0, y: 0, z: 0 }, strokes: 0, lie: "tee", stats: newStats(), onGreenYet: false, yaw: 0.1, clubId: "D", ...o });
 const stats = (strokes: number, putts: number, fw: boolean | null, gir: boolean, pen = 0) => ({ ...newStats(), strokes, putts, fairwayHit: fw, gir, penalties: pen });
 
@@ -67,42 +68,73 @@ describe("restart", () => {
     expect(r.card(2)).toBeNull();
     expect(r.current).toBe(2);
   });
-  it("Restart Front 9 resets the card, Hole 1 and 3/3 mulligans", () => {
+  it("Restart Full 18 resets the card, Hole 1 and 3/3 mulligans on both nines", () => {
     const r = new Round(PARS);
     r.snapshot(snap()); r.mulligan(); r.snapshot(snap()); r.mulligan();
     r.recordHole(stats(4, 2, true, true));
-    r.startHole(5);
+    r.startHole(12); r.snapshot(snap()); r.mulligan();
     r.recordHole(stats(3, 2, null, true));
     r.restartRound();
-    expect(r.mulligans).toBe(3); expect(r.mulligansUsed).toBe(0);
+    expect(r.mull).toEqual([3, 3]); expect(r.mulligansUsed).toBe(0);
     expect(r.current).toBe(1);
     expect(r.rows().every((x) => x.strokes === null)).toBe(true);
     expect(r.totals().played).toBe(0);
   });
+  it("Restart Front 9 / Back 9 clears only that nine and refills only its 3 mulligans", () => {
+    const r = new Round(PARS);
+    r.recordHole(stats(5, 2, true, false));
+    r.snapshot(snap()); r.mulligan();
+    r.startHole(10); r.snapshot(snap()); r.mulligan(); r.snapshot(snap()); r.mulligan();
+    r.recordHole(stats(4, 2, true, true));
+    expect(r.mull).toEqual([2, 1]);
+    expect(r.restartNine(1)).toBe(10);
+    expect(r.current).toBe(10); expect(r.card(10)).toBeNull(); expect(r.card(1)!.strokes).toBe(5);
+    expect(r.mull).toEqual([2, 3]);
+    r.startHole(14); r.recordHole(stats(6, 3, false, false));
+    expect(r.restartNine(0)).toBe(1);
+    expect(r.card(1)).toBeNull(); expect(r.card(14)!.strokes).toBe(6);
+    expect(r.mull).toEqual([3, 3]);
+  });
+  it("mulligans are 3 per nine: the Back 9 has its own 3", () => {
+    const r = new Round(PARS);
+    for (let i = 0; i < 3; i++) { r.snapshot(snap()); r.mulligan(); }
+    expect(r.mulligans).toBe(0);
+    r.startHole(10);
+    expect(r.mulligans).toBe(3);
+    r.snapshot(snap()); expect(r.canMulligan()).toBe(true);
+    expect(nineOf(9)).toBe(0); expect(nineOf(10)).toBe(1); expect(nineOf(18)).toBe(1);
+  });
 });
 
-describe("9-hole scorecard", () => {
-  it("adds up strokes, to-par, putts, fairways (par 4/5 only) and GIR", () => {
+describe("18-hole scorecard", () => {
+  it("adds up Out, In and Total: strokes, to-par, putts, fairways (par 4/5 only) and GIR", () => {
     const r = new Round(PARS);
-    const scores = [4, 5, 3, 4, 3, 6, 2, 5, 4];
+    const scores = [4, 5, 3, 4, 3, 6, 2, 5, 4, 5, 4, 2, 5, 4, 3, 6, 3, 5];
     scores.forEach((s, i) => { r.startHole(i + 1); r.recordHole(stats(s, 2, i % 2 === 0, s <= PARS[i]!)); });
-    const t = r.totals();
-    expect(t.par).toBe(36); expect(t.strokes).toBe(36); expect(t.toPar).toBe(0); expect(fmtToPar(t.toPar)).toBe("E");
-    expect(t.played).toBe(9); expect(t.putts).toBe(18);
-    expect(t.fairwayHoles).toBe(7);
-    expect(t.fairways).toBe([0, 1, 2, 3, 5, 7, 8].filter((i) => i % 2 === 0).length);
+    const out = r.totals(0), inn = r.totals(1), t = r.totals();
+    expect(out.par).toBe(36); expect(out.strokes).toBe(36); expect(fmtToPar(out.toPar)).toBe("E");
+    expect(inn.par).toBe(36); expect(inn.strokes).toBe(37); expect(fmtToPar(inn.toPar)).toBe("+1");
+    expect(t.par).toBe(72); expect(t.strokes).toBe(73); expect(t.toPar).toBe(1);
+    expect(t.played).toBe(18); expect(t.putts).toBe(36);
+    expect(out.fairwayHoles + inn.fairwayHoles).toBe(t.fairwayHoles); expect(t.fairwayHoles).toBe(14);
+    expect(out.fairways + inn.fairways).toBe(t.fairways);
     expect(t.gir).toBe(scores.filter((s, i) => s <= PARS[i]!).length);
-    expect(r.isComplete()).toBe(true);
+    expect(r.isComplete()).toBe(true); expect(r.nineComplete(0)).toBe(true); expect(r.nineComplete(1)).toBe(true);
     expect(r.nextHole()).toBeNull();
     const rows = r.rows();
-    expect(rows[4]!.fairwayHit).toBeNull();
-    expect(rows[6]!.toPar).toBe(-1); expect(rows[5]!.toPar).toBe(1);
+    expect(rows.length).toBe(18);
+    expect(rows[11]!.fairwayHit).toBeNull(); expect(rows[11]!.toPar).toBe(-1); // birdie 2 on the par-3 12th
+    expect(rows[15]!.toPar).toBe(1); // bogey 6 on the par-5 16th
   });
-  it("reports to-par only over holes played", () => {
+  it("reports to-par only over holes played and walks 9 -> 10 -> 18", () => {
     const r = new Round(PARS);
     r.recordHole(stats(6, 3, false, false));
     r.startHole(2); r.recordHole(stats(3, 1, true, true));
     expect(r.totals().toPar).toBe(1); expect(fmtToPar(-2)).toBe("-2");
     expect(r.nextHole()).toBe(3); expect(r.isComplete()).toBe(false);
+    r.startHole(9); expect(r.nextHole()).toBe(10);
+    r.startHole(18); expect(r.nextHole()).toBeNull();
+    expect(r.nineComplete(0)).toBe(false);
   });
+  it("needs 18 pars", () => { expect(() => new Round(F9)).toThrow(); });
 });

@@ -1,8 +1,14 @@
-// Front 9 round state: per-hole scorecard, 3 mulligans per round, restart hole / restart round.
+// 18-hole round state: per-hole scorecard (Out / In / Total), 3 mulligans per nine, restart hole / Front 9 / Back 9 / full 18.
 import type { HoleStats } from "./scoring";
 
-export const MULLIGANS_PER_ROUND = 3;
+export const MULLIGANS_PER_NINE = 3;
+/** kept for older callers: a nine's allowance */
+export const MULLIGANS_PER_ROUND = MULLIGANS_PER_NINE;
 export const FRONT9 = 9;
+export const HOLES = 18;
+export type Nine = 0 | 1; // 0 = Front 9 (Holes 1-9), 1 = Back 9 (Holes 10-18)
+export const nineOf = (hole: number): Nine => (hole <= FRONT9 ? 0 : 1);
+export const NINE_NAME = ["Front 9", "Back 9"] as const;
 
 /** Everything needed to put the player back exactly where they were before a shot. */
 export interface ShotSnapshot {
@@ -23,45 +29,58 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 export class Round {
   readonly pars: number[];
   current = 1;
-  mulligans = MULLIGANS_PER_ROUND;
+  /** mulligans left on each nine (3 + 3) */
+  readonly mull: [number, number] = [MULLIGANS_PER_NINE, MULLIGANS_PER_NINE];
   mulligansUsed = 0;
   private cards: (HoleStats | null)[];
   private snap: ShotSnapshot | null = null;
 
   constructor(pars: number[]) {
-    if (pars.length !== FRONT9) throw new Error("a Front 9 round needs 9 pars");
+    if (pars.length !== HOLES) throw new Error("an 18-hole round needs 18 pars");
     this.pars = pars.slice();
-    this.cards = new Array<HoleStats | null>(FRONT9).fill(null);
+    this.cards = new Array<HoleStats | null>(HOLES).fill(null);
   }
+
+  /** mulligans left on the nine being played */
+  get mulligans(): number { return this.mull[nineOf(this.current)]; }
+  get nine(): Nine { return nineOf(this.current); }
 
   /** Call right before every swing / putt. */
   snapshot(s: ShotSnapshot): void { this.snap = clone(s); }
-  /** A mulligan needs one left and a shot already taken on this hole (since the last restore). */
+  /** A mulligan needs one left on this nine and a shot already taken on this hole (since the last restore). */
   canMulligan(): boolean { return this.mulligans > 0 && this.snap !== null; }
-  /** Spend one mulligan; returns the pre-shot state to restore, or null when none is available. */
+  /** Spend one of this nine's mulligans; returns the pre-shot state to restore, or null when none is available. */
   mulligan(): ShotSnapshot | null {
     if (!this.canMulligan()) return null;
     const s = this.snap!;
     this.snap = null;
-    this.mulligans--; this.mulligansUsed++;
+    this.mull[this.nine]--; this.mulligansUsed++;
     return clone(s);
   }
 
   startHole(n: number): void {
-    if (n < 1 || n > FRONT9) throw new Error("hole out of range: " + n);
+    if (n < 1 || n > HOLES) throw new Error("hole out of range: " + n);
     this.current = n; this.snap = null;
   }
-  /** Back to stroke 1 on this hole's tee; earlier holes and remaining mulligans are kept. */
+  /** Back to stroke 1 on this hole's tee; every other hole and remaining mulligans are kept. */
   restartHole(): void { this.cards[this.current - 1] = null; this.snap = null; }
-  /** Fresh Front 9 from Hole 1 with 3/3 mulligans. */
+  /** Fresh nine: clears that nine's holes, gives it 3/3 mulligans again and returns its first hole (1 or 10). The other nine is kept. */
+  restartNine(n: Nine): number {
+    for (let i = n * FRONT9; i < (n + 1) * FRONT9; i++) this.cards[i] = null;
+    this.mull[n] = MULLIGANS_PER_NINE;
+    this.current = n * FRONT9 + 1; this.snap = null;
+    return this.current;
+  }
+  /** Fresh 18 from Hole 1 with 3/3 mulligans on each nine. */
   restartRound(): void {
     this.cards.fill(null); this.current = 1; this.snap = null;
-    this.mulligans = MULLIGANS_PER_ROUND; this.mulligansUsed = 0;
+    this.mull[0] = this.mull[1] = MULLIGANS_PER_NINE; this.mulligansUsed = 0;
   }
   recordHole(stats: HoleStats): void { this.cards[this.current - 1] = clone(stats); this.snap = null; }
   card(n: number): HoleStats | null { return this.cards[n - 1] ?? null; }
-  nextHole(): number | null { return this.current < FRONT9 ? this.current + 1 : null; }
+  nextHole(): number | null { return this.current < HOLES ? this.current + 1 : null; }
   isComplete(): boolean { return this.cards.every((c) => c !== null); }
+  nineComplete(n: Nine): boolean { return this.cards.slice(n * FRONT9, (n + 1) * FRONT9).every((c) => c !== null); }
 
   rows(): CardRow[] {
     return this.pars.map((par, i) => {
@@ -70,9 +89,11 @@ export class Round {
         fairwayHit: c && par > 3 ? !!c.fairwayHit : null, gir: c ? c.gir : null, penalties: c ? c.penalties : null };
     });
   }
-  totals(): CardTotals {
-    const t: CardTotals = { par: this.pars.reduce((a, b) => a + b, 0), parPlayed: 0, strokes: 0, toPar: 0, played: 0, putts: 0, fairways: 0, fairwayHoles: 0, gir: 0, penalties: 0 };
-    for (const r of this.rows()) {
+  /** Totals for the full 18, or for one nine (0 = Out / Front 9, 1 = In / Back 9). */
+  totals(nine?: Nine): CardTotals {
+    const rows = this.rows().filter((r) => nine === undefined || nineOf(r.hole) === nine);
+    const t: CardTotals = { par: rows.reduce((a, r) => a + r.par, 0), parPlayed: 0, strokes: 0, toPar: 0, played: 0, putts: 0, fairways: 0, fairwayHoles: 0, gir: 0, penalties: 0 };
+    for (const r of rows) {
       if (r.strokes === null) continue;
       t.played++; t.parPlayed += r.par; t.strokes += r.strokes; t.putts += r.putts ?? 0; t.penalties += r.penalties ?? 0;
       if (r.par > 3) { t.fairwayHoles++; if (r.fairwayHit) t.fairways++; }

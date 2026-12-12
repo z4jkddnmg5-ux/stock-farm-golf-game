@@ -1,9 +1,10 @@
-// Three.js world: real Stock Farm Front 9 terrain, surfaces, lidar pines, Bitterroot backdrop, golden-hour light.
+// Three.js world: real Stock Farm 18-hole terrain, surfaces, lidar pines, Bitterroot backdrop, golden-hour light.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Course, EnGrid, V3 } from "./course";
 import { SURFACES } from "./course";
 import { ATMOS_GLSL, SUN_DIR, installAtmosphere } from "./atmosphere";
+import { buildVegetation, vegMaterial, type VegChunk } from "./vegetation";
 
 installAtmosphere(); // low golden-hour sun over your right shoulder; aerial perspective on every fogged material
 const SKY_HORIZON = new THREE.Color("#e9d2b8");
@@ -182,6 +183,7 @@ export class World {
     this.buildMid();
     this.buildBackdrop();
     this.buildTrees();
+    this.buildVeg();
     this.buildTeeMarkers();
     const cupFlag = this.buildFlag();
     this.cloth = cupFlag.cloth; this.clothBase = cupFlag.base;
@@ -210,6 +212,8 @@ export class World {
     }
     this.hole.clear();
     this.maskTex?.dispose(); this.maskTex = null;
+    this.gSdfTex?.dispose(); this.gSdfTex = null;
+    this.vegChunks = [];
     for (const p of this.particles) { this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); }
     this.particles = [];
   }
@@ -316,6 +320,7 @@ export class World {
     }
     const grain = this.grainTex;
     const mask = this.maskTex;
+    const gsdf = this.gSdfTex, gbox = this.gBox;
     const texel = mask ? new THREE.Vector2(1 / (mask.image as { width: number }).width, 1 / (mask.image as { height: number }).height) : new THREE.Vector2(1, 1);
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uGrain = { value: grain };
@@ -323,9 +328,12 @@ export class World {
       sh.uniforms.uMask = { value: mask };
       sh.uniforms.uMaskTexel = { value: texel };
       sh.uniforms.uSunXZ = { value: new THREE.Vector2(SUN_DIR.x, SUN_DIR.z).normalize() };
-      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;")
-        .replace("#include <project_vertex>", "#include <project_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;\nuniform sampler2D uGrain;\nuniform float uGrainK;\nuniform sampler2D uMask;\nuniform vec2 uMaskTexel;\nuniform vec2 uSunXZ;")
+      sh.uniforms.uGSdf = { value: gsdf };
+      sh.uniforms.uGBox = { value: gbox };
+      sh.uniforms.uSun3 = { value: SUN_DIR.clone() };
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW; varying vec3 vGN;")
+        .replace("#include <project_vertex>", "#include <project_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz; vGN = normalize(mat3(modelMatrix) * objectNormal);");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;\nvarying vec3 vGN;\nuniform sampler2D uGSdf;\nuniform vec4 uGBox;\nuniform vec3 uSun3;\nuniform sampler2D uGrain;\nuniform float uGrainK;\nuniform sampler2D uMask;\nuniform vec2 uMaskTexel;\nuniform vec2 uSunXZ;")
         .replace("#include <map_fragment>", [
           "#include <map_fragment>",
           "float gDist = length(vGW - cameraPosition);",
@@ -336,22 +344,50 @@ export class World {
           
           "float isGreen = smoothstep(0.68, 0.9, grn);",
           "float isCollar = smoothstep(0.2, 0.42, grn) * (1.0 - isGreen);",
+          // near the green the 0.2 m signed distance to the real outline wins: crisp, organic green -> collar -> apron steps
+          "vec2 gq = vec2((vGW.x - uGBox.x) / uGBox.z, (-vGW.z - uGBox.y) / uGBox.w);",
+          "float inBox = step(0.0, gq.x) * step(gq.x, 1.0) * step(0.0, gq.y) * step(gq.y, 1.0);",
+          "float sd = mix(8.0, texture2D(uGSdf, clamp(gq, 0.0, 1.0)).r * 16.0 - 8.0, inBox);",
+          "sd += (texture2D(uGrain, vGW.xz * 0.37).r - 0.5) * 0.14;",
+          "float useS = inBox * (1.0 - smoothstep(5.0, 7.5, sd));",
+          "float gIn = 1.0 - smoothstep(-0.035, 0.035, sd);",
+          "float gCol = smoothstep(-0.035, 0.035, sd) * (1.0 - smoothstep(0.86, 0.94, sd));",
+          "float gApr = smoothstep(0.86, 0.94, sd) * (1.0 - smoothstep(1.2, 3.2, sd));",
+          "isGreen = mix(isGreen, gIn, useS); isCollar = mix(isCollar, gCol, useS);",
+          "float isApron = gApr * useS;",
           "vec3 col = diffuseColor.rgb;",
           // mowing: ~5 m bands along the line of play (the frame's -Z axis), soft edges, visible well down the hole
           "float band = sin(vGW.x * 0.6042 + sin(vGW.z * 0.011) * 0.7);",
           "float stripe = smoothstep(-0.3, 0.3, band) * 2.0 - 1.0;",
           "col *= 1.0 + stripe * 0.11 * mown * (1.0 - isGreen) * (1.0 - smoothstep(260.0, 650.0, gDist));",
           // greens: diagonal crosscut checker; collar a denser, darker band
-          "float ck = sin((vGW.x + vGW.z) * 1.309) * sin((vGW.x - vGW.z) * 1.309);",
-          "col *= 1.0 + (smoothstep(-0.25, 0.25, ck) * 2.0 - 1.0) * 0.05 * isGreen;",
-          "col = mix(col, col * vec3(0.93, 1.06, 0.9), isGreen * 0.7);",
-          "col *= mix(1.0, 0.88, isCollar);",
+          // greens: smooth light bentgrass (hue from the real 18th green), luminance kept from the NAIP / VR green
+          "float gL = dot(col, vec3(0.3, 0.59, 0.11));",
+          "vec3 bentHue = vec3(0.80, 1.0, 0.40);",
+          "col = mix(col, bentHue * (max(gL, 0.085) / dot(bentHue, vec3(0.3, 0.59, 0.11))) * 1.5, isGreen * 0.9);",
+          // double-cut mow passes (1.1 m): light / dark flips with the view direction, like real cut turf
+          "vec2 vdir2 = normalize((vGW - cameraPosition).xz + 1e-4);",
+          "vec2 m1 = normalize(vec2(0.82, 0.57)); vec2 m2 = vec2(-m1.y, m1.x);",
+          "float p1 = clamp(sin(dot(vGW.xz, m2) * 2.856) * 5.0, -1.0, 1.0), p2 = clamp(sin(dot(vGW.xz, m1) * 2.856) * 5.0, -1.0, 1.0);",
+          "float gNearG = clamp(1.0 - gDist / 160.0, 0.0, 1.0);",
+          "col *= 1.0 + (p1 * dot(vdir2, m1) * 0.085 + p2 * dot(vdir2, m2) * 0.045) * isGreen * gNearG;",
+          // fine bentgrass micro-blade grain along the cut
+          "float mb = texture2D(uGrain, vec2(dot(vGW.xz, m1) * 2.2, dot(vGW.xz, m2) * 11.0)).r * 0.6 + texture2D(uGrain, vGW.xz * 7.3).r * 0.4;",
+          "col *= 1.0 + (mb - 0.5) * 0.09 * isGreen * clamp(1.0 - gDist / 45.0, 0.0, 1.0);",
+          // real lidar micro-undulations read on the turf: sun-facing faces lift, away faces drop
+          "float und = clamp((dot(normalize(vGN), uSun3) - uSun3.y) * 3.2, -0.22, 0.22);",
+          "col *= 1.0 + und * (isGreen + isCollar * 0.6);",
+          // collar: slightly longer, darker, richer cut; apron steps down into the fairway / rough tone
+          "vec3 colHue = vec3(0.56, 1.0, 0.33);",
+          "col = mix(col, colHue * (max(gL, 0.08) / dot(colHue, vec3(0.3, 0.59, 0.11))) * 1.02, isCollar * 0.9);",
+          "col *= 1.0 + (texture2D(uGrain, vGW.xz * 4.1).r - 0.5) * 0.16 * isCollar;",
+          "col *= mix(1.0, 0.95, isApron);",
           // turf grain, per surface
           "float g1 = texture2D(uGrain, vGW.xz * 0.9).r;",
           "float g2 = texture2D(uGrain, vGW.xz * 0.21 + 0.37).r;",
           "float g3 = texture2D(uGrain, vGW.xz * 3.1).r;",
           "float gg = g1 * 0.45 + g2 * 0.3 + g3 * 0.25;",
-          "float gk = gNear * uGrainK * mix(1.0, 0.3, isGreen) * mix(1.0, 1.45, wild) * (1.0 - sand * 0.8) * mix(1.0, 0.7, mown);",
+          "float gk = gNear * uGrainK * mix(1.0, 0.12, isGreen) * mix(1.0, 1.45, wild) * (1.0 - sand * 0.8) * mix(1.0, 0.7, mown);",
           "col *= mix(1.0, 0.72 + gg * 0.58, gk);",
           // fescue / native: golden wisps, longer blades
           "float wisp = texture2D(uGrain, vec2(vGW.x * 1.7, vGW.z * 0.33)).r;",
@@ -426,6 +462,7 @@ export class World {
     const tex = this.tex(c.data.naip);
     // photo texture already carries its light: keep the material albedo low so sun + sky don't wash it out
     this.buildMask();
+    this.buildGreenSdf();
     this.terrainMat = new THREE.MeshStandardMaterial({ map: tex, color: new THREE.Color(0.6, 0.6, 0.6), roughness: 0.95, metalness: 0, envMapIntensity: 0.15 });
     this.terrainMat.userData.mask = this.maskTex; // disposed with the hole
     this.addGrain(this.terrainMat, 1);
@@ -510,6 +547,44 @@ export class World {
     this.hole.add(mesh);
   }
 
+  private vegChunks: VegChunk[] = [];
+  private vegWind = { value: new THREE.Vector2() };
+  vegCounts: number[] = [];
+  /** Native Montana vegetation: sagebrush, bitterbrush / serviceberry scrub, golden fescue banks (src/vegetation.ts) */
+  private buildVeg(): void {
+    const atlas = this.tex("tex/veg-atlas.webp", true, true);
+    atlas.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    atlas.generateMipmaps = true; atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter;
+    const mat = vegMaterial(atlas, this.treeTime, this.vegWind);
+    const v = buildVegetation(this.course, this.hole, mat, true);
+    this.vegChunks = v.chunks; this.vegCounts = v.counts;
+  }
+  private gSdfTex: THREE.DataTexture | null = null;
+  private gBox = new THREE.Vector4(0, 0, 1, 1);
+  /** 0.2 m signed distance to the mapped green outline (lidar green ring): crisp organic green / collar / apron steps */
+  private buildGreenSdf(): void {
+    const g = this.course.data.green, ring = g.ring;
+    const st = 0.2, w = (g.nu - 1) * g.step, h = (g.nv - 1) * g.step;
+    const nu = Math.ceil(w / st) + 1, nv = Math.ceil(h / st) + 1;
+    const data = new Uint8Array(nu * nv);
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const u = g.u0 + i * st, v = g.v0 + j * st;
+      let d = Infinity, inside = false;
+      for (let a = 0, b = ring.length - 1; a < ring.length; b = a++) {
+        const [ua, va] = ring[a]!, [ub, vb] = ring[b]!;
+        if ((va > v) !== (vb > v) && u < ((ub - ua) * (v - va)) / (vb - va) + ua) inside = !inside;
+        const dx = ua - ub, dy = va - vb, l2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((u - ub) * dx + (v - vb) * dy) / l2));
+        d = Math.min(d, Math.hypot(u - ub - dx * t, v - vb - dy * t));
+      }
+      const sd = inside ? -d : d;
+      data[j * nu + i] = Math.max(0, Math.min(255, Math.round(((sd + 8) / 16) * 255)));
+    }
+    const t = new THREE.DataTexture(data, nu, nv, THREE.RedFormat, THREE.UnsignedByteType);
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
+    this.gSdfTex = t;
+    this.gBox.set(g.u0, g.v0, (nu - 1) * st, (nv - 1) * st);
+  }
   private treeTime = { value: 0 };
   private shadowTex: THREE.Texture | null = null;
   private buildTrees(): void {
@@ -576,7 +651,7 @@ export class World {
         im.setColorAt(i, col.setRGB(k * f[0]!, k * f[1]!, k * f[2]!));
       });
       im.instanceMatrix.needsUpdate = true;
-      im.castShadow = false; // NAIP already carries the real tree shadows
+      im.castShadow = true; // dappled pine shadows on greens / fairways, like the real 18th green
       this.hole.add(im);
     }
     // grounded canopy: soft contact shadow + pine-straw ring under each real near tree
@@ -615,22 +690,20 @@ export class World {
   private buildTeeMarkers(): void {
     const c = this.course;
     const colors: Record<string, string> = { copper: "#b8693d", gold: "#d9b14a", silver: "#c8ccd2" };
-    const capMat = new THREE.MeshStandardMaterial({ color: "#e6c77f", roughness: 0.25, metalness: 0.9 });
-    const bodyG = new THREE.CylinderGeometry(0.075, 0.09, 0.2, 18).translate(0, 0.1, 0);
-    const ringG = new THREE.CylinderGeometry(0.079, 0.079, 0.02, 18).translate(0, 0.19, 0);
-    const capG = new THREE.SphereGeometry(0.075, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.2, 0);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: "#141414", roughness: 0.55, metalness: 0.35 });
+    const bodyG = new THREE.ConeGeometry(0.11, 0.2, 4, 1).rotateY(Math.PI / 4).translate(0, 0.1, 0);
+    const tipG = new THREE.ConeGeometry(0.03, 0.054, 4, 1).rotateY(Math.PI / 4).translate(0, 0.173, 0);
     for (const t of c.data.tees) {
-      const body = new THREE.MeshStandardMaterial({ color: "#2e2419", roughness: 0.85, metalness: 0.05 });
-      const band = new THREE.MeshStandardMaterial({ color: colors[t.id] ?? "#ddd", roughness: 0.4, metalness: 0.6 });
-      // markers sit square to the line from this tee to the pin
+      const band = new THREE.MeshStandardMaterial({ color: colors[t.id] ?? "#ddd", roughness: 0.3, metalness: 0.85 });
       const dx = c.pin.x - t.u, dz = c.pin.z + t.v, l = Math.hypot(dx, dz) || 1;
       for (const side of [-1, 1]) {
         const x = t.u + (-dz / l) * side * 3.2, z = -t.v + (dx / l) * side * 3.2;
         const g = new THREE.Group();
-        const b = new THREE.Mesh(bodyG, body), cp = new THREE.Mesh(capG, band), rg = new THREE.Mesh(ringG, capMat);
-        b.castShadow = cp.castShadow = true;
-        g.add(b, cp, rg);
-        g.position.set(x, c.heightAt(x, z) - 0.02, z);
+        const b = new THREE.Mesh(bodyG, bodyMat), tp = new THREE.Mesh(tipG, band);
+        b.castShadow = tp.castShadow = true;
+        g.add(b, tp);
+        g.position.set(x, c.heightAt(x, z) - 0.01, z);
+        g.rotation.y = Math.atan2(dx, dz);
         this.hole.add(g);
       }
     }
@@ -664,22 +737,29 @@ export class World {
   private buildFlag(): { cloth: THREE.Mesh; base: Float32Array } {
     const c = this.course, p = c.pin;
     const n = c.normalAt(p.x, p.z);
-    // cup: shaded interior with the far wall catching light, white liner rim, cut turf edge
-    const cc = document.createElement("canvas"); cc.width = cc.height = 128;
+    // cup (4.25 in): chamfered dark-soil rim, crisp white liner set an inch down, deep interior with the far wall catching light
+    const cc = document.createElement("canvas"); cc.width = cc.height = 256;
     const cx = cc.getContext("2d")!;
-    const turf = cx.createRadialGradient(64, 64, 44, 64, 64, 64); turf.addColorStop(0, "rgba(20,32,14,0.85)"); turf.addColorStop(1, "rgba(20,32,14,0)");
-    cx.fillStyle = turf; cx.fillRect(0, 0, 128, 128);
-    cx.beginPath(); cx.arc(64, 64, 47, 0, Math.PI * 2); cx.fillStyle = "#f4f0e6"; cx.fill();
-    const inside = cx.createLinearGradient(0, 20, 0, 108); inside.addColorStop(0, "#5d5a52"); inside.addColorStop(0.35, "#1b1c18"); inside.addColorStop(1, "#050605");
-    cx.beginPath(); cx.arc(64, 64, 41, 0, Math.PI * 2); cx.fillStyle = inside; cx.fill();
-    cx.beginPath(); cx.arc(64, 70, 30, 0, Math.PI * 2); cx.fillStyle = "rgba(0,0,0,0.6)"; cx.fill();
+    const turf = cx.createRadialGradient(128, 128, 72, 128, 128, 128); turf.addColorStop(0, "rgba(34,48,20,0.85)"); turf.addColorStop(0.35, "rgba(52,70,30,0.35)"); turf.addColorStop(1, "rgba(52,70,30,0)");
+    cx.fillStyle = turf; cx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 420; i++) { // cut grass blades overhanging the edge
+      const a = Math.random() * Math.PI * 2, r0 = 70 + Math.random() * 6, l = 3 + Math.random() * 6;
+      cx.strokeStyle = "rgba(" + (70 + Math.random() * 40 | 0) + "," + (100 + Math.random() * 40 | 0) + ",44,0.9)"; cx.lineWidth = 1.2;
+      cx.beginPath(); cx.moveTo(128 + Math.cos(a) * (r0 + l), 128 + Math.sin(a) * (r0 + l)); cx.lineTo(128 + Math.cos(a) * r0, 128 + Math.sin(a) * r0); cx.stroke();
+    }
+    const soil = cx.createRadialGradient(128, 128, 60, 128, 128, 72); soil.addColorStop(0, "#2a1f15"); soil.addColorStop(0.6, "#4a3826"); soil.addColorStop(1, "#5a4630");
+    cx.beginPath(); cx.arc(128, 128, 71, 0, Math.PI * 2); cx.fillStyle = soil; cx.fill();
+    cx.beginPath(); cx.arc(128, 128, 64, 0, Math.PI * 2); cx.fillStyle = "#f3f1ea"; cx.fill();
+    const inside = cx.createLinearGradient(0, 64, 0, 192); inside.addColorStop(0, "#8d8a80"); inside.addColorStop(0.18, "#3a3933"); inside.addColorStop(0.55, "#141512"); inside.addColorStop(1, "#060706");
+    cx.beginPath(); cx.arc(128, 131, 59, 0, Math.PI * 2); cx.fillStyle = inside; cx.fill();
+    cx.beginPath(); cx.arc(128, 142, 40, 0, Math.PI * 2); cx.fillStyle = "rgba(0,0,0,0.55)"; cx.fill();
     const ct = new THREE.CanvasTexture(cc); ct.colorSpace = THREE.SRGBColorSpace;
-    const cup = new THREE.Mesh(new THREE.PlaneGeometry(0.108 * 1.35 * 1.36, 0.108 * 1.35 * 1.36), new THREE.MeshBasicMaterial({ map: ct, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
+    const cup = new THREE.Mesh(new THREE.PlaneGeometry(0.216, 0.216), new THREE.MeshBasicMaterial({ map: ct, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
     cup.position.set(p.x, p.y + 0.012, p.z);
     cup.lookAt(p.x + n.x, p.y + 0.012 + n.y, p.z + n.z);
     cup.renderOrder = 2;
     this.hole.add(cup);
-    const burgundy = new THREE.MeshStandardMaterial({ color: "#7a1f2b", roughness: 0.45, metalness: 0.1, transparent: true });
+    const burgundy = new THREE.MeshStandardMaterial({ color: "#f1efe8", roughness: 0.35, metalness: 0.05, transparent: true });
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.3, 10), burgundy);
     pole.position.y = 1.15; pole.castShadow = true;
     const ferrule = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), new THREE.MeshStandardMaterial({ color: "#c9a45c", metalness: 0.8, roughness: 0.3, transparent: true }));
@@ -688,12 +768,9 @@ export class World {
     // burgundy Stock Farm flag: woven cloth, brass border, brass hole number
     const fc = document.createElement("canvas"); fc.width = 256; fc.height = 164;
     const fx = fc.getContext("2d")!;
-    const fg = fx.createLinearGradient(0, 0, 256, 164); fg.addColorStop(0, "#8e2233"); fg.addColorStop(1, "#6a1624");
-    fx.fillStyle = fg; fx.fillRect(0, 0, 256, 164);
-    for (let y = 0; y < 164; y += 2) { fx.fillStyle = "rgba(0,0,0," + (y % 4 ? 0.05 : 0.09) + ")"; fx.fillRect(0, y, 256, 1); }
-    fx.strokeStyle = "#d8b56a"; fx.lineWidth = 5; fx.strokeRect(9, 9, 238, 146);
-    fx.fillStyle = "#ecd08c"; fx.font = "bold 92px Georgia, serif"; fx.textAlign = "center"; fx.textBaseline = "middle";
-    fx.fillText(String(c.data.hole), 128, 88);
+    for (let yy = 0; yy < 4; yy++) for (let xx = 0; xx < 6; xx++) { fx.fillStyle = (xx + yy) % 2 ? "#f4f1ea" : "#c8202c"; fx.fillRect(xx * 256 / 6, yy * 41, 256 / 6 + 1, 42); }
+    for (let y = 0; y < 164; y += 2) { fx.fillStyle = "rgba(0,0,0," + (y % 4 ? 0.04 : 0.08) + ")"; fx.fillRect(0, y, 256, 1); }
+    fx.fillStyle = "rgba(0,0,0,0.18)"; fx.fillRect(0, 0, 6, 164);
     const ft = new THREE.CanvasTexture(fc); ft.colorSpace = THREE.SRGBColorSpace; ft.anisotropy = 4;
     const cloth = new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ map: ft, roughness: 0.85, side: THREE.FrontSide, transparent: true }));
     cloth.position.set(0.03, 2.0, 0); cloth.castShadow = true;
@@ -807,7 +884,7 @@ export class World {
   setBall(p: V3): void { this.ball.position.set(p.x, p.y + 0.021, p.z); }
   private wind = new THREE.Vector2(0, 0);
   /** wind (m/s, world x/z it blows toward) drives the flag direction and flutter */
-  setWind(x: number, z: number): void { this.wind.set(x, z); }
+  setWind(x: number, z: number): void { this.wind.set(x, z); this.vegWind.value.set(x, z); }
   setFlagPulled(pulled: boolean): void { this.flagPullTarget = pulled ? 1 : 0; }
   private puttA = { value: new THREE.Vector2() };
   private puttB = { value: new THREE.Vector2() };
@@ -1000,6 +1077,9 @@ export class World {
       this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); return false;
     });
     this.treeTime.value = this.time;
+    // vegetation distance LOD: far chunks drop out (the NAIP ortho already carries them at that range)
+    const cp = this.camera.position;
+    for (const ch of this.vegChunks) ch.mesh.visible = Math.hypot(ch.cx - cp.x, ch.cz - cp.z) < ch.maxDist + ch.r;
     for (const r of this.ripples) { r.t += dt; r.m.scale.setScalar(0.2 + r.t * 2.4); (r.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 - r.t * 0.55); }
     this.ripples = this.ripples.filter((r) => { if (r.t < 1.5) return true; this.scene.remove(r.m); r.m.geometry.dispose(); (r.m.material as THREE.Material).dispose(); return false; });
     if (this.carryT >= 0) {

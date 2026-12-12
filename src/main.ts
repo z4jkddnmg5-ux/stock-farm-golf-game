@@ -7,7 +7,7 @@ import { World } from "./scene";
 import { Sfx } from "./audio";
 import { CLUBS, YD, aimDir, autoSelectClub, club, recommendPower, simulateShot, yawTo, type ClubId, type ShotResult } from "./physics";
 import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } from "./scoring";
-import { Round, FRONT9, fmtToPar } from "./round";
+import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
 
 interface ManifestHole { hole: number; par: number; strokeIndex?: number; data: string; naip: string; tees: Record<string, number>; elevChangeFt: number }
 interface Manifest { course: string; place: string; holes: ManifestHole[]; shared: string }
@@ -75,8 +75,8 @@ function newWind(): void {
 }
 
 async function boot(): Promise<void> {
-  manifest = await getJson<Manifest>("front9-manifest.json");
-  const startHole = Math.min(FRONT9, Math.max(1, parseInt(params.get("hole") ?? "1", 10) || 1));
+  manifest = await getJson<Manifest>("course-manifest.json");
+  const startHole = Math.min(HOLES, Math.max(1, parseInt(params.get("hole") ?? "1", 10) || 1));
   const [sd, data] = await Promise.all([getJson<SharedData>(manifest.shared), holeData(startHole)]);
   shared = new SharedTerrain(sd);
   round = new Round(manifest.holes.map((h) => h.par));
@@ -93,7 +93,8 @@ async function boot(): Promise<void> {
   $("loading").classList.add("hide");
   prefetch(startHole + 1);
   document.querySelectorAll<HTMLButtonElement>(".tee-chip").forEach((b) => { b.querySelector("small")!.textContent = String(manifest.holes.reduce((a, h) => a + (h.tees[b.dataset.tee!] ?? 0), 0)); });
-  $("start").textContent = startHole === 1 ? "Start Front 9" : "Start Hole " + startHole;
+  $("start").textContent = startHole === 1 ? "Start 18 Holes" : "Start Hole " + startHole;
+  $("intro-sub").textContent = "18 Holes · Par " + manifest.holes.reduce((a, h) => a + h.par, 0) + " · Hamilton, Montana";
   if (demo) {
     $("intro").classList.add("hide");
     if (demo === "putt") {
@@ -122,11 +123,11 @@ async function boot(): Promise<void> {
   };
   requestAnimationFrame(loop);
   (window as unknown as { __golf: unknown }).__golf = { get mode() { return mode; }, get ball() { return ball; }, get strokes() { return strokes; },
-    get hole() { return round.current; }, get mulligans() { return round.mulligans; }, get canMulligan() { return round.canMulligan(); }, get totals() { return round.totals(); }, get rows() { return round.rows(); },
+    get hole() { return round.current; }, get mulligans() { return round.mulligans; }, get mull() { return [...round.mull]; }, restartNine: (n: Nine) => restartNine(n), restartRound: () => restartRound(), openScorecard: () => openScorecard(false), openPicker: () => openPicker(), get vegCounts() { return world.vegCounts; }, get canMulligan() { return round.canMulligan(); }, get totals() { return round.totals(); }, get rows() { return round.rows(); },
     loadHole: (n: number) => loadHole(n), mulligan: () => takeMulligan(), autoplay: () => autoplay(), finish() { if (mode === "flight" && shot) shotT = shot.duration; }, strike(p: number, a: number) { if (mode !== "aim") return; meter.power = p; meter.acc = a; strike(); }, setYaw(y: number) { yaw = y; previewDirty = true; aimCamera(); }, get shot() { return shot && { events: shot.events.map((e) => e.type + ":" + (e.surface ?? "") + "@" + e.p.z.toFixed(0)), total: shot.total, carry: shot.carry }; }, world, course };
 }
 
-function prefetch(n: number): void { if (n >= 1 && n <= FRONT9) void holeData(n).catch(() => undefined); }
+function prefetch(n: number): void { if (n >= 1 && n <= HOLES) void holeData(n).catch(() => undefined); }
 
 /** Load hole n (data fetched on demand + cached), dispose the previous hole's GPU resources, tee up. */
 async function loadHole(n: number): Promise<void> {
@@ -156,8 +157,9 @@ async function loadHole(n: number): Promise<void> {
 function applyHoleUi(): void {
   const d = course.data, t = round.totals();
   $("hud-hole").textContent = "Hole " + d.hole + " · Par " + d.par;
-  $("hud-round").textContent = t.played ? "Front 9 · " + fmtToPar(t.toPar) + " thru " + t.played : "Stock Farm · Front 9";
-  document.title = "Stock Farm Club · Front 9 · Hole " + d.hole;
+  const nm = NINE_NAME[nineOf(d.hole)];
+  $("hud-round").textContent = t.played ? nm + " · " + fmtToPar(t.toPar) + " thru " + t.played : "Stock Farm · " + nm;
+  document.title = "Stock Farm Club · " + nm + " · Hole " + d.hole;
   $("mull-n").textContent = String(round.mulligans);
 }
 
@@ -166,6 +168,12 @@ function openPicker(): void {
   const g = $("picker-grid");
   g.innerHTML = "";
   for (const h of manifest.holes) {
+    if (h.hole === 1 || h.hole === FRONT9 + 1) {
+      const nn = nineOf(h.hole), tt = round.totals(nn);
+      const hd = document.createElement("div"); hd.className = "pick-head";
+      hd.innerHTML = "<span>" + NINE_NAME[nn] + "</span><small>Par " + tt.par + (tt.played ? " · " + fmtToPar(tt.toPar) + " thru " + tt.played : "") + " · Mulligans " + round.mull[nn] + "/3</small>";
+      g.appendChild(hd);
+    }
     const c = round.card(h.hole);
     const b = document.createElement("button");
     b.className = "pick" + (h.hole === round.current ? " on" : "") + (c ? " done" : "");
@@ -173,6 +181,7 @@ function openPicker(): void {
     b.addEventListener("click", () => { sfx.unlock(); void loadHole(h.hole); });
     g.appendChild(b);
   }
+  $("picker-sub").textContent = "Tap any hole to play it now · " + (teeId[0]!.toUpperCase() + teeId.slice(1)) + " tees";
   $("picker").classList.remove("hide");
 }
 
@@ -184,17 +193,23 @@ function openScorecard(final = false): void {
     return "<td class='sc'><span class='" + k + "'>" + r.strokes + "</span></td>";
   };
   let html = "<thead><tr><th>Hole</th><th>Par</th><th>Yds</th><th>Score</th><th>±</th><th>Putts</th><th>FW</th><th>GIR</th></tr></thead><tbody>";
+  const sub = (label: string, tt: ReturnType<Round["totals"]>, yds: number, cls: string) =>
+    "<tr class='" + cls + "'><td>" + label + "</td><td>" + tt.par + "</td><td>" + yds + "</td><td class='sc'>" + (tt.played ? tt.strokes : "–") + "</td><td>" + (tt.played ? fmtToPar(tt.toPar) : "") + "</td><td>" + (tt.played ? tt.putts : "") + "</td><td>" + (tt.played ? tt.fairways + "/" + tt.fairwayHoles : "") + "</td><td>" + (tt.played ? tt.gir + "/" + tt.played : "") + "</td></tr>";
+  const ydsOf = (n?: Nine) => manifest.holes.filter((h) => n === undefined || nineOf(h.hole) === n).reduce((a, h) => a + (h.tees[teeId] ?? 0), 0);
   for (const r of rows) {
     const yd = manifest.holes[r.hole - 1]!.tees[teeId] ?? "";
     html += "<tr" + (r.hole === round.current && !final ? " class='cur'" : "") + "><td>" + r.hole + "</td><td>" + r.par + "</td><td>" + yd + "</td>" + cell(r) +
       "<td>" + (r.toPar === null ? "" : fmtToPar(r.toPar)) + "</td><td>" + (r.putts ?? "") + "</td><td>" + (r.fairwayHit === null ? (r.par === 3 && r.strokes !== null ? "—" : "") : r.fairwayHit ? "✓" : "✗") +
       "</td><td>" + (r.gir === null ? "" : r.gir ? "✓" : "✗") + "</td></tr>";
+    if (r.hole === FRONT9) html += sub("Out", round.totals(0), ydsOf(0), "sub");
+    if (r.hole === HOLES) html += sub("In", round.totals(1), ydsOf(1), "sub");
   }
-  const yds = manifest.holes.reduce((a, h) => a + (h.tees[teeId] ?? 0), 0);
-  html += "</tbody><tfoot><tr><td>Out</td><td>" + t.par + "</td><td>" + yds + "</td><td class='sc'>" + (t.played ? t.strokes : "–") + "</td><td>" + (t.played ? fmtToPar(t.toPar) : "") + "</td><td>" + (t.played ? t.putts : "") + "</td><td>" + (t.played ? t.fairways + "/" + t.fairwayHoles : "") + "</td><td>" + (t.played ? t.gir + "/" + t.played : "") + "</td></tr></tfoot>";
+  html += "</tbody><tfoot>" + sub("Tot", t, ydsOf(), "tot").replace("<tr class='tot'>", "<tr>") + "</tfoot>";
   $("sc-table").innerHTML = html;
-  $("sc-title").textContent = final ? (t.toPar < 0 ? "Front 9 · " + fmtToPar(t.toPar) + "!" : "Front 9 Complete") : "Front 9 Scorecard";
-  $("sc-sub").textContent = (manifest.course + " · " + (teeId[0]!.toUpperCase() + teeId.slice(1)) + " tees · ") + (t.played === FRONT9 ? t.strokes + " strokes" : "thru " + t.played) + " · Mulligans " + round.mulligans + "/3";
+  $("sc-title").textContent = final ? (t.toPar < 0 ? "18 Holes · " + fmtToPar(t.toPar) + "!" : "Round Complete") : "Scorecard · 18 Holes";
+  $("sc-sub").textContent = (manifest.course + " · " + (teeId[0]!.toUpperCase() + teeId.slice(1)) + " tees · ") + (t.played === HOLES ? t.strokes + " strokes" : "thru " + t.played) + " · Mulligans F " + round.mull[0] + "/3 · B " + round.mull[1] + "/3";
+  // keep the current hole in view inside the scrolling card
+  requestAnimationFrame(() => { const cur = document.querySelector("#sc-table tr.cur") as HTMLElement | null; if (cur) cur.scrollIntoView({ block: "center" }); });
   $("sc-close").classList.toggle("hide", final);
   $("scorecard").classList.remove("hide");
 }
@@ -228,6 +243,12 @@ function restartRound(): void {
   round.restartRound();
   if (course.data.hole === 1) { restartHole(); return; }
   void loadHole(1);
+}
+/** Restart the Front 9 (Hole 1) or Back 9 (Hole 10): that nine's holes are cleared and its 3 mulligans refilled; the other nine is kept. */
+function restartNine(n: Nine): void {
+  const first = round.restartNine(n);
+  if (course.data.hole === first) { restartHole(); applyHoleUi(); return; }
+  void loadHole(first);
 }
 
 /** Debug / verification: plays the current hole with real physics (pure contact, recommended power) without animation. */
@@ -607,10 +628,10 @@ function finishShot(r: ShotResult): void {
 function showComplete(): void {
   if (mode !== "done") return;
   const par = course.data.par;
-  if (course.data.hole === FRONT9 || round.isComplete()) { openScorecard(round.isComplete()); return; }
+  if (course.data.hole === HOLES || round.isComplete()) { openScorecard(round.isComplete()); return; }
   $("res-sub").textContent = "Hole " + course.data.hole + " · Par " + par;
   const nx = round.nextHole();
-  $("next").textContent = nx ? "Next · Hole " + nx : "Front 9 Scorecard";
+  $("next").textContent = nx ? (nx === FRONT9 + 1 ? "Make the Turn · Hole 10" : "Next · Hole " + nx) : "Scorecard";
   $("res-name").textContent = scoreName(strokes, par);
   $("res-strokes").textContent = strokes + (strokes === 1 ? " stroke" : " strokes") + " · " + scoreToPar(strokes, par);
   $("st-fw").textContent = stats.fairwayHit === null ? "—" : stats.fairwayHit ? "✓" : "✗";
@@ -674,10 +695,13 @@ function bindInput(): void {
     resetHole(); introCamera();
   }));
   $("start").addEventListener("click", () => { sfx.unlock(); $("intro").classList.add("hide"); resetHole(); mode = "aim"; prepareAim(); });
+  $("start-back").addEventListener("click", () => { sfx.unlock(); $("intro").classList.add("hide"); if (course.data.hole === FRONT9 + 1) { resetHole(); mode = "aim"; prepareAim(); } else void loadHole(FRONT9 + 1); });
   $("next").addEventListener("click", () => { sfx.unlock(); const nx = round.nextHole(); if (nx) void loadHole(nx); else { $("complete").classList.add("hide"); openScorecard(round.isComplete()); } });
   $("replay").addEventListener("click", () => { sfx.unlock(); restartHole(); });
   $("res-card").addEventListener("click", () => { sfx.unlock(); openScorecard(false); });
   $("btn-holes").addEventListener("click", () => { sfx.unlock(); openPicker(); });
+  $("btn-holes2").addEventListener("click", () => { sfx.unlock(); openPicker(); });
+  $("start-pick").addEventListener("click", () => { sfx.unlock(); openPicker(); });
   $("picker-close").addEventListener("click", () => $("picker").classList.add("hide"));
   $("picker-card").addEventListener("click", () => { $("picker").classList.add("hide"); openScorecard(false); });
   $("sc-close").addEventListener("click", () => $("scorecard").classList.add("hide"));
@@ -687,11 +711,13 @@ function bindInput(): void {
     if (mode === "flight" || mode === "loading") return;
     sfx.unlock();
     $("rs-hole").textContent = "Restart Hole " + round.current;
-    $("rs-mull").textContent = round.mulligans + "/3 mulligans left";
+    $("rs-mull").textContent = NINE_NAME[round.nine] + ": " + round.mulligans + "/3 mulligans left · 3 per nine";
     $("restart").classList.remove("hide");
   });
   $("rs-hole").addEventListener("click", () => { sfx.unlock(); restartHole(); });
   $("rs-round").addEventListener("click", () => { sfx.unlock(); $("restart").classList.add("hide"); restartRound(); });
+  $("rs-front").addEventListener("click", () => { sfx.unlock(); $("restart").classList.add("hide"); restartNine(0); });
+  $("rs-back").addEventListener("click", () => { sfx.unlock(); $("restart").classList.add("hide"); restartNine(1); });
   $("rs-cancel").addEventListener("click", () => $("restart").classList.add("hide"));
   window.addEventListener("keydown", (e) => {
     if (e.code === "Space") { e.preventDefault(); if (mode === "intro") $("start").click(); else if (mode === "done" && !$("complete").classList.contains("hide")) $("next").click(); else swingTap(); }
@@ -708,4 +734,4 @@ function onResize(): void {
   world.resize(c.clientWidth, c.clientHeight);
 }
 
-boot().catch((e) => { $("loading").textContent = "Could not load the Front 9: " + String(e); });
+boot().catch((e) => { $("loading").textContent = "Could not load the course: " + String(e); });

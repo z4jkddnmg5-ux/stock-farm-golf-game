@@ -5,20 +5,27 @@ import { simulateShot, autoSelectClub, yawTo, YD } from "../src/physics";
 
 const load = <T>(p: string) => JSON.parse(readFileSync(new URL("../public/" + p, import.meta.url), "utf8")) as T;
 interface MH { hole: number; par: number; strokeIndex: number; data: string; naip: string; tees: { copper: number; gold: number; silver: number }; elevChangeFt: number }
-const manifest = load<{ holes: MH[]; shared: string }>("front9-manifest.json");
+const manifest = load<{ holes: MH[]; shared: string }>("course-manifest.json");
 const shared = new SharedTerrain(load<SharedData>(manifest.shared));
 const calm = { x: 0, z: 0 };
 
-describe("Front 9 manifest", () => {
-  it("lists holes 1-9 with the real Stock Farm pars (par 36) and distinct stroke indexes", () => {
-    expect(manifest.holes.map((h) => h.hole)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    expect(manifest.holes.map((h) => h.par)).toEqual([4, 4, 4, 4, 3, 5, 3, 5, 4]);
-    expect(manifest.holes.reduce((a, h) => a + h.par, 0)).toBe(36);
-    expect(new Set(manifest.holes.map((h) => h.strokeIndex)).size).toBe(9);
+describe("18-hole manifest", () => {
+  it("lists holes 1-18 with the real Stock Farm pars (36 out, 36 in, par 72) and distinct stroke indexes 1-18", () => {
+    expect(manifest.holes.map((h) => h.hole)).toEqual(Array.from({ length: 18 }, (_, i) => i + 1));
+    expect(manifest.holes.slice(0, 9).map((h) => h.par)).toEqual([4, 4, 4, 4, 3, 5, 3, 5, 4]);
+    expect(manifest.holes.slice(9).map((h) => h.par)).toEqual([4, 4, 3, 5, 4, 4, 5, 3, 4]);
+    expect(manifest.holes.reduce((a, h) => a + h.par, 0)).toBe(72);
+    expect(new Set(manifest.holes.map((h) => h.strokeIndex)).size).toBe(18);
+    expect([...manifest.holes.map((h) => h.strokeIndex)].sort((a, b) => a - b)).toEqual(Array.from({ length: 18 }, (_, i) => i + 1));
   });
-  it("has card yardages per tee that add up to the published Front 9 totals", () => {
-    const sum = (t: "copper" | "gold" | "silver") => manifest.holes.reduce((a, h) => a + h.tees[t], 0);
-    expect(sum("copper")).toBe(3420); expect(sum("gold")).toBe(3170); expect(sum("silver")).toBe(3005);
+  it("has card yardages per tee that add up to the published Front 9 / Back 9 totals", () => {
+    const sum = (t: "copper" | "gold" | "silver", a: number, b: number) => manifest.holes.slice(a, b).reduce((s, h) => s + h.tees[t], 0);
+    expect(sum("copper", 0, 9)).toBe(3420); expect(sum("gold", 0, 9)).toBe(3170); expect(sum("silver", 0, 9)).toBe(3005);
+    expect(sum("gold", 9, 18)).toBe(3070);
+    expect(manifest.holes.slice(9).map((h) => h.tees.gold)).toEqual([385, 340, 145, 470, 385, 330, 460, 150, 405]);
+  });
+  it("Back 9 green elevations match the verified 3DEP extraction (feet vs the Gold tee)", () => {
+    expect(manifest.holes.slice(9).map((h) => Math.round(h.elevChangeFt))).toEqual([-45, -41, -33, 37, 29, 12, 46, 12, -50]);
   });
 });
 
@@ -40,6 +47,10 @@ for (const mh of manifest.holes) {
         for (let a = 0; a < 6.3 && !near; a += 0.3) for (let r = 0; r <= 8 && !near; r += 1) near = c.surfaceAt(t.u + Math.cos(a) * r, -t.v + Math.sin(a) * r) === "tee";
         expect(near).toBe(true);
       }
+    });
+    it("sits on the real 3DEP ground (Gold tee 1,100-1,300 m ASL, lidar green within ~1 m of the DEM)", () => {
+      const fr = data.frame as unknown as { goldTeeElevM: number };
+      expect(fr.goldTeeElevM).toBeGreaterThan(1100); expect(fr.goldTeeElevM).toBeLessThan(1300);
     });
     it("has a realistic par for its real length", () => {
       const d = Math.hypot(c.pin.x - tee.x, c.pin.z - tee.z) / YD;

@@ -133,3 +133,25 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 .sc-table .sc .bogey { border: 1.5px solid #3c5a46; }
 .sc-table .sc .dbl { border: 1.5px solid #3c5a46; box-shadow: 0 0 0 2px #f4ead6, 0 0 0 3.5px #3c5a46; }
 @media (max-height: 700px) { .sc-table td { height: 22px; padding: 1px 2px; } .sc-card .crest { display: none; } }
+
+/* ---------- 18 holes: grouped picker, Out / In / Total scorecard, restart nines ---------- */
+#picker .card, .sc-card { max-height: calc(100dvh - 40px); display: flex; flex-direction: column; }
+#picker .pick-grid { overflow-y: auto; min-height: 0; padding-right: 2px; }
+.pick-head { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; padding: 6px 4px 0; border-bottom: 1px solid var(--line); }
+.pick-head span { font-family: Cinzel, Georgia, serif; font-weight: 700; color: var(--brass2); font-size: 14px; letter-spacing: 0.08em; }
+.pick-head small { font-size: 10px; opacity: 0.8; }
+.pick-grid { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.pick { padding: 6px 2px 4px; }
+.pick b { font-size: 20px; }
+.pick small { font-size: 9px; }
+.sc-wrap { overflow-y: auto; min-height: 0; flex: 1 1 auto; border-radius: 10px; margin-bottom: 12px; }
+.sc-wrap .sc-table { margin-bottom: 0; }
+.sc-table tr.sub td { background: #e2d3b0; color: #1d2a20 !important; font-weight: 800; border-top: 1.5px solid var(--brass); }
+.sc-table td { height: 24px; }
+#restart .ghost small, #intro .ghost small { display: block; font-size: 9px; opacity: 0.75; letter-spacing: 0.04em; margin-top: 2px; }
+
+.pick-title { font-size: 24px !important; margin: 0 0 2px !important; }
+#picker .card { width: min(440px, 100%); }
+.pick.on { box-shadow: 0 0 0 2px var(--brass2) inset; }
+.pick.done { background: rgba(120,170,90,0.16); }
+.pick:active { transform: scale(0.96); }

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#10231a" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2310231a' stroke='%23c9a45c' stroke-width='2'/%3E%3Ctext x='16' y='21' font-size='13' text-anchor='middle' fill='%23e6c77f' font-family='Georgia'%3ESF%3C/text%3E%3C/svg%3E" />
-<title>Stock Farm Club · Front 9 Golf</title>
+<title>Stock Farm Club · 18 Holes Golf</title>
 </head>
 <body>
 <div id="app">
@@ -28,6 +28,7 @@
   </header>
 
   <aside id="side">
+    <button id="btn-holes2" class="icon" aria-label="Pick a hole"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Holes</span></button>
     <button id="btn-green" class="icon" aria-label="Peek green"><svg viewBox="0 0 24 24"><path d="M7 21V3l10 4-10 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><ellipse cx="9" cy="21" rx="6" ry="1.6" fill="currentColor" opacity=".5"/></svg><span>Green</span></button>
     <button id="btn-over" class="icon" aria-label="Overhead view"><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z M9 4v14 M15 6v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Map</span></button>
     <button id="btn-mull" class="icon disabled" aria-label="Mulligan"><svg viewBox="0 0 24 24"><path d="M9 7H4V2 M4.6 7A8.5 8.5 0 1 1 3.6 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Mulligan</span><em id="mull-n">3</em></button>
@@ -58,14 +59,15 @@
     <div class="card">
       <div class="crest">SF</div>
       <h1>Stock Farm Club</h1>
-      <p class="sub">Front 9 · Par 36 · Hamilton, Montana</p>
+      <p class="sub" id="intro-sub">18 Holes · Par 72 · Hamilton, Montana</p>
       <div class="tees">
         <button class="tee-chip copper" data-tee="copper">Copper<small>3420</small></button>
         <button class="tee-chip gold on" data-tee="gold">Gold<small>3170</small></button>
         <button class="tee-chip silver" data-tee="silver">Silver<small>3005</small></button>
       </div>
-      <button id="start" class="cta">Start Front 9</button>
-      <p class="mull-note">3 mulligans per round · Restart any time</p>
+      <button id="start" class="cta">Start 18 Holes</button>
+      <div class="row2"><button id="start-pick" class="ghost">Pick a Hole<small>Play any hole 1–18</small></button><button id="start-back" class="ghost">Start Back 9<small>Hole 10</small></button></div>
+      <p class="mull-note">3 mulligans per nine · Restart any time</p>
       <ol class="how">
         <li><b>Drag</b> to aim</li>
         <li><b>Tap</b> SWING to start</li>
@@ -93,7 +95,8 @@
 
   <section id="picker" class="overlay hide">
     <div class="card">
-      <p class="sub">Stock Farm Club · Front 9</p>
+      <h1 class="pick-title">Pick a Hole</h1>
+      <p class="sub" id="picker-sub">Stock Farm Club · 18 Holes</p>
       <div id="picker-grid" class="pick-grid"></div>
       <div class="row2"><button id="picker-card" class="ghost">Scorecard</button><button id="picker-close" class="ghost">Close</button></div>
     </div>
@@ -104,22 +107,23 @@
       <div class="crest">SF</div>
       <h1 id="sc-title">Front 9 Scorecard</h1>
       <p class="sub" id="sc-sub">Stock Farm Club</p>
-      <table id="sc-table" class="sc-table"></table>
-      <button id="sc-again" class="cta">Play Front 9 Again</button>
+      <div class="sc-wrap"><table id="sc-table" class="sc-table"></table></div>
+      <button id="sc-again" class="cta">Play 18 Again</button>
       <div class="row2 one"><button id="sc-close" class="ghost">Back to the hole</button></div>
     </div>
   </section>
 
   <section id="restart" class="overlay hide">
     <div class="card">
-      <p class="sub">Restart</p>
+      <p class="sub">Restart · 3 mulligans per nine</p>
       <p class="strokes" id="rs-mull">3/3 mulligans left</p>
       <button id="rs-hole" class="cta">Restart Hole 1</button>
-      <div class="row2"><button id="rs-round" class="ghost">Restart Front 9 (Hole 1)</button><button id="rs-cancel" class="ghost">Cancel</button></div>
+      <div class="row2"><button id="rs-front" class="ghost">Restart Front 9<small>Hole 1 · 3 new mulligans</small></button><button id="rs-back" class="ghost">Restart Back 9<small>Hole 10 · 3 new mulligans</small></button></div>
+      <div class="row2"><button id="rs-round" class="ghost">Restart Full 18<small>Hole 1 · 3 + 3 mulligans</small></button><button id="rs-cancel" class="ghost">Cancel</button></div>
     </div>
   </section>
 
-  <div id="loading">Loading the Front 9…</div>
+  <div id="loading">Loading Stock Farm Club…</div>
 </div>
 <script type="module" src="/src/main.ts"></script>
 </body>
