@@ -58,6 +58,7 @@ async function boot(): Promise<void> {
   world = new World($("game") as unknown as HTMLCanvasElement, course);
   onResize();
   window.addEventListener("resize", onResize);
+  await Promise.race([world.ready, new Promise((r) => setTimeout(r, 15000))]);
   bindInput();
   newWind();
   resetHole();
@@ -89,7 +90,7 @@ async function boot(): Promise<void> {
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
-  (window as unknown as { __golf: unknown }).__golf = { get mode() { return mode; }, get ball() { return ball; }, get strokes() { return strokes; }, strike(p: number, a: number) { if (mode !== "aim") return; meter.power = p; meter.acc = a; strike(); }, setYaw(y: number) { yaw = y; previewDirty = true; aimCamera(); }, get shot() { return shot && { events: shot.events.map((e) => e.type + ":" + (e.surface ?? "") + "@" + e.p.z.toFixed(0)), total: shot.total, carry: shot.carry }; }, world, course };
+  (window as unknown as { __golf: unknown }).__golf = { get mode() { return mode; }, get ball() { return ball; }, get strokes() { return strokes; }, finish() { if (mode === "flight" && shot) shotT = shot.duration; }, strike(p: number, a: number) { if (mode !== "aim") return; meter.power = p; meter.acc = a; strike(); }, setYaw(y: number) { yaw = y; previewDirty = true; aimCamera(); }, get shot() { return shot && { events: shot.events.map((e) => e.type + ":" + (e.surface ?? "") + "@" + e.p.z.toFixed(0)), total: shot.total, carry: shot.carry }; }, world, course };
 }
 
 function introCamera(): void {
@@ -152,7 +153,7 @@ function aimCamera(snap = false): void {
     const look = Math.min(Math.max(d, 40), club(clubId).carryYd * YD * 0.9);
     const lx = ball.x + dir.x * look, lz = ball.z + dir.z * look;
     const lh = course.inBounds(lx, lz) ? course.heightAt(lx, lz) : by;
-    world.setCamera(new THREE.Vector3(ball.x - dir.x * 8.5, by + 6.2, ball.z - dir.z * 8.5), new THREE.Vector3(lx, lh + 2, lz), snap, 4);
+    world.setCamera(new THREE.Vector3(ball.x - dir.x * 9.5, by + 7.6, ball.z - dir.z * 9.5), new THREE.Vector3(lx, lh, lz), snap, 4);
   }
 }
 

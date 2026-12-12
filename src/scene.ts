@@ -5,7 +5,7 @@ import type { Course, V3 } from "./course";
 import { SURFACES } from "./course";
 
 const SUN_DIR = new THREE.Vector3(0.62, 0.36, 0.7).normalize(); // low western golden-hour sun over your right shoulder (the hole plays south)
-const SKY_TOP = new THREE.Color("#4f7fb4");
+const SKY_TOP = new THREE.Color("#3a72c2");
 const SKY_HORIZON = new THREE.Color("#f1c88f");
 const FOG = new THREE.Color("#d6c3a1");
 
@@ -60,6 +60,19 @@ export class World {
   greenGridVisible = 0;
   private greenGridTarget = 0;
   private time = 0;
+
+  readonly ready: Promise<void>;
+  private loads: Promise<unknown>[] = [];
+  private loader = new THREE.TextureLoader();
+  private tex(path: string, srgb = true): THREE.Texture {
+    let done!: () => void;
+    this.loads.push(new Promise<void>((res) => { done = res; }));
+    const t = this.loader.load(import.meta.env.BASE_URL + path, () => done(), undefined, () => done());
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    return t;
+  }
+  private contact!: THREE.Mesh;
 
   constructor(canvas: HTMLCanvasElement, course: Course) {
     this.course = course;
@@ -123,6 +136,38 @@ export class World {
 
     const g = this.buildGreenGrid();
     this.beads = g.beads; this.gridLines = g.lines; this.beadMat = g.mat;
+    this.buildWater();
+    // soft contact shadow under the ball at address
+    const cs = document.createElement("canvas"); cs.width = cs.height = 64;
+    const cx = cs.getContext("2d")!; const gr = cx.createRadialGradient(32, 32, 0, 32, 32, 31);
+    gr.addColorStop(0, "rgba(0,0,0,0.75)"); gr.addColorStop(0.5, "rgba(0,0,0,0.35)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+    cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
+    this.contact = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cs), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
+    this.contact.renderOrder = 2;
+    this.scene.add(this.contact);
+    // sky reflections for water / ball
+    const pm = new THREE.PMREMGenerator(this.renderer);
+    const skyScene = new THREE.Scene(); skyScene.add((this as unknown as { sky: THREE.Mesh }).sky.clone());
+    this.scene.environment = pm.fromScene(skyScene, 0, 1, 100000).texture;
+    this.scene.environmentIntensity = 0.35;
+    this.ready = Promise.all(this.loads).then(() => undefined);
+  }
+
+  private buildWater(): void {
+    const c = this.course, s = c.data.surface;
+    const wi = SURFACES.indexOf("water");
+    const pos: number[] = [];
+    for (let j = 0; j < s.nv; j++) for (let i = 0; i < s.nu; i++) {
+      if (c.classes[j * s.nu + i] !== wi) continue;
+      const u = s.u0 + i * s.step, v = s.v0 + j * s.step, e = s.step;
+      const h = (x: number, vv: number) => c.heightAt(x, -vv) + 0.07;
+      const a = [u, h(u, v), -v], b = [u + e, h(u + e, v), -v], cc = [u, h(u, v + e), -(v + e)], d = [u + e, h(u + e, v + e), -(v + e)];
+      pos.push(...a, ...b, ...cc, ...b, ...d, ...cc);
+    }
+    if (!pos.length) return;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: "#284852", roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.82, envMapIntensity: 2.2 });
+    this.scene.add(new THREE.Mesh(geo, mat));
   }
 
   private dotTexture(): THREE.Texture {
@@ -159,56 +204,43 @@ export class World {
     (this as unknown as { sky: THREE.Mesh }).sky = sky;
   }
 
-  private surfaceCanvas(): HTMLCanvasElement {
-    const c = this.course;
-    const s = c.data.surface;
-    const PX = 3; // pixels per metre
-    const W = s.nu * PX, H = s.nv * PX;
-    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
-    const ctx = cv.getContext("2d")!;
-    const img = ctx.createImageData(W, H);
-    const cols = SURFACES.map((n) => hexRgb(SURF_COL[n]!));
-    const cls = c.classes;
-    const gi = SURFACES.indexOf("green");
-    const tmp = [0, 0, 0];
-    for (let py = 0; py < H; py++) {
-      const vMetre = (H - 1 - py + 0.5) / PX; // metres from grid start along v
-      for (let px = 0; px < W; px++) {
-        const uMetre = (px + 0.5) / PX;
-        // jittered bilinear blend of the four nearest class cells -> soft, organic edges
-        const j = (vnoise(uMetre * 0.9, vMetre * 0.9) - 0.5) * 0.9;
-        const fu = Math.max(0, Math.min(s.nu - 1.001, uMetre - 0.5 + j));
-        const fv = Math.max(0, Math.min(s.nv - 1.001, vMetre - 0.5 - j));
-        const i0 = Math.floor(fu), j0 = Math.floor(fv), a = fu - i0, b = fv - j0;
-        tmp[0] = tmp[1] = tmp[2] = 0;
-        const w = [(1 - a) * (1 - b), a * (1 - b), (1 - a) * b, a * b];
-        const ids = [cls[j0 * s.nu + i0]!, cls[j0 * s.nu + i0 + 1]!, cls[(j0 + 1) * s.nu + i0]!, cls[(j0 + 1) * s.nu + i0 + 1]!];
-        let isGreen = 0, isFair = 0;
-        for (let k = 0; k < 4; k++) {
-          const col = cols[ids[k]!]!;
-          tmp[0] += col[0] * w[k]!; tmp[1] += col[1] * w[k]!; tmp[2] += col[2] * w[k]!;
-          if (ids[k] === gi) isGreen += w[k]!;
-          if (ids[k] === 2 || ids[k] === 3) isFair += w[k]!;
-        }
-        const vAbs = s.v0 + vMetre, uAbs = s.u0 + uMetre;
-        // mowing stripes: fairway bands across the hole, finer cross-cut on the green
-        let m = 1;
-        if (isFair > 0) m += isFair * (Math.floor(vAbs / 7) % 2 === 0 ? 0.1 : -0.08);
-        if (isGreen > 0) m += isGreen * ((Math.floor((uAbs + vAbs) / 2.2) + Math.floor((uAbs - vAbs) / 2.2)) % 2 === 0 ? 0.035 : -0.03);
-        const n = vnoise(uAbs * 0.35, vAbs * 0.35) * 0.6 + vnoise(uAbs * 2.1, vAbs * 2.1) * 0.4;
-        m *= 0.9 + n * 0.2;
-        const o = (py * W + px) * 4;
-        img.data[o] = Math.min(255, tmp[0] * m);
-        img.data[o + 1] = Math.min(255, tmp[1] * m);
-        img.data[o + 2] = Math.min(255, tmp[2] * m);
-        img.data[o + 3] = 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-    return cv;
-  }
-
   private terrainMat!: THREE.MeshStandardMaterial;
+  private grainTex: THREE.Texture | null = null;
+  /** Procedural turf grain blended over the 0.6 m NAIP ortho so the ground stays crisp at address. */
+  private addGrain(mat: THREE.Material, strength: number): void {
+    if (!this.grainTex) {
+      const N = 256, cv = document.createElement("canvas"); cv.width = cv.height = N;
+      const x = cv.getContext("2d")!; const img = x.createImageData(N, N);
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        // tileable value noise + short vertical blade streaks
+        const n = (vnoise((i / N) * 16, (j / N) * 16) * 0.5 + vnoise(((i % N) / N) * 48, ((j % N) / N) * 48) * 0.3) ;
+        const blade = hash2(i, Math.floor(j / 3)) * 0.35;
+        const v = Math.max(0, Math.min(255, (n + blade) * 255 * 0.85 + 20));
+        const o = (j * N + i) * 4; img.data[o] = img.data[o + 1] = img.data[o + 2] = v; img.data[o + 3] = 255;
+      }
+      x.putImageData(img, 0, 0);
+      const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+      this.grainTex = t;
+    }
+    const grain = this.grainTex;
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uGrain = { value: grain };
+      sh.uniforms.uGrainK = { value: strength };
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;")
+        .replace("#include <project_vertex>", "#include <project_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;\nuniform sampler2D uGrain;\nuniform float uGrainK;")
+        .replace("#include <map_fragment>", [
+          "#include <map_fragment>",
+          "float gDist = length(vGW - cameraPosition);",
+          "float gFade = clamp(1.0 - gDist / 90.0, 0.0, 1.0) * uGrainK;",
+          "float g1 = texture2D(uGrain, vGW.xz * 0.9).r;",
+          "float g2 = texture2D(uGrain, vGW.xz * 0.21 + 0.37).r;",
+          "float g3 = texture2D(uGrain, vGW.xz * 3.1).r;",
+          "float gg = g1 * 0.45 + g2 * 0.3 + g3 * 0.25;",
+          "diffuseColor.rgb *= mix(1.0, 0.72 + gg * 0.58, gFade);",
+        ].join("\n"));
+    };
+  }
   private buildTerrain(): void {
     const c = this.course;
     const t = c.data.terrain;
@@ -236,12 +268,10 @@ export class World {
     geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const tex = new THREE.CanvasTexture(this.surfaceCanvas());
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
-    tex.generateMipmaps = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    this.terrainMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.97, metalness: 0 });
+    const tex = this.tex("tex/hole1-naip.jpg");
+    // photo texture already carries its light: keep the material albedo low so sun + sky don't wash it out
+    this.terrainMat = new THREE.MeshStandardMaterial({ map: tex, color: new THREE.Color(0.6, 0.6, 0.6), roughness: 0.95, metalness: 0, envMapIntensity: 0.15 });
+    this.addGrain(this.terrainMat, 1);
     const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.receiveShadow = true;
     this.scene.add(mesh);
@@ -274,8 +304,9 @@ export class World {
     this.scene.add(mesh);
   }
 
-  private gridMesh(u0: number, v0: number, step: number, nu: number, nv: number, height: (u: number, v: number) => number, color: (u: number, v: number, h: number, slope: number) => THREE.Color): THREE.Mesh {
-    const pos = new Float32Array(nu * nv * 3), col = new Float32Array(nu * nv * 3);
+  private gridMesh(u0: number, v0: number, step: number, nu: number, nv: number, height: (u: number, v: number) => number, color: (u: number, v: number, h: number, slope: number) => THREE.Color, texPath?: string): THREE.Mesh {
+    const pos = new Float32Array(nu * nv * 3), col = new Float32Array(nu * nv * 3), uvs = new Float32Array(nu * nv * 2);
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const k = j * nu + i; uvs[k * 2] = i / (nu - 1); uvs[k * 2 + 1] = j / (nv - 1); }
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
       const u = u0 + i * step, v = v0 + j * step, k = j * nu + i;
       pos[k * 3] = u; pos[k * 3 + 1] = height(u, v); pos[k * 3 + 2] = -v;
@@ -296,8 +327,13 @@ export class World {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
+    if (texPath) {
+      // real imagery, with snow / rock tinting kept from the vertex colours only on the high peaks
+      return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: this.tex(texPath), color: new THREE.Color(0.56, 0.56, 0.56) }));
+    }
     return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
   }
 
@@ -322,7 +358,7 @@ export class World {
       const z = -v;
       if (u > b.minX + 6 && u < b.maxX - 6 && z > b.minZ + 6 && z < b.maxZ - 6) return c.heightAt(u, z) - 2.5;
       return c.midAt(u, z) - 0.25;
-    }, (u, v, h, sl) => this.landColor(u, v, h, sl));
+    }, (u, v, h, sl) => this.landColor(u, v, h, sl), "tex/mid.jpg");
     mesh.receiveShadow = true;
     this.scene.add(mesh);
   }
@@ -334,61 +370,47 @@ export class World {
       const m = c.data.mid;
       if (u > m.u0 + 30 && u < m.u0 + (m.nu - 1) * m.step - 30 && v > m.v0 + 30 && v < m.v0 + (m.nv - 1) * m.step - 30) return c.midAt(u, z) - 8;
       return c.backdropAt(u, z);
-    }, (u, v, h, sl) => this.landColor(u, v, h, sl));
+    }, (u, v, h, sl) => this.landColor(u, v, h, sl), "tex/backdrop.jpg");
     this.scene.add(mesh);
   }
 
   private buildTrees(): void {
     const c = this.course;
-    const paint = (gg: THREE.BufferGeometry, col: string, vary = 0) => {
-      const g2 = gg.index ? gg.toNonIndexed() : gg;
-      g2.deleteAttribute("uv");
-      const n = g2.attributes.position!.count, arr = new Float32Array(n * 3), cc = new THREE.Color(col);
-      for (let i = 0; i < n; i++) { const k = 1 - vary * hash2(i, n); arr[i * 3] = cc.r * k; arr[i * 3 + 1] = cc.g * k; arr[i * 3 + 2] = cc.b * k; }
-      g2.setAttribute("color", new THREE.BufferAttribute(arr, 3));
-      return g2;
+    const atlas = this.tex("tex/pines.webp");
+    atlas.generateMipmaps = true;
+    // three vertical cards at 60 degrees: reads as a full crown from every side
+    const card = (variant: number) => {
+      const parts: THREE.BufferGeometry[] = [];
+      for (let k = 0; k < 3; k++) {
+        const p = new THREE.PlaneGeometry(0.5, 1).translate(0, 0.5, 0).rotateY((k * Math.PI) / 3);
+        const uv = p.attributes.uv!.array as Float32Array;
+        for (let i = 0; i < uv.length; i += 2) uv[i] = (uv[i]! + variant) / 3;
+        const n = p.attributes.normal!.array as Float32Array;
+        for (let i = 0; i < n.length; i += 3) { n[i] = 0; n[i + 1] = 1; n[i + 2] = 0; } // even, sun-lit foliage
+        parts.push(p);
+      }
+      return mergeGeometries(parts)!;
     };
-    // Montana ponderosa: trunk + three stacked needle cones, unit height (near, shadow-casting)
-    const pineNear = mergeGeometries([
-      paint(new THREE.CylinderGeometry(0.012, 0.022, 0.45, 5, 1, true).translate(0, 0.225, 0), "#6b4128"),
-      paint(new THREE.ConeGeometry(0.2, 0.42, 8, 1, true).translate(0, 0.42, 0), "#2a3d22", 0.3),
-      paint(new THREE.ConeGeometry(0.165, 0.36, 8, 1, true).translate(0, 0.62, 0), "#30472a", 0.3),
-      paint(new THREE.ConeGeometry(0.11, 0.32, 7, 1, true).translate(0, 0.84, 0), "#385230", 0.25),
-    ])!;
-    // lighter far version for the scenic backdrop
-    const pineFar = mergeGeometries([
-      paint(new THREE.CylinderGeometry(0.015, 0.02, 0.4, 4, 1, true).translate(0, 0.2, 0), "#5b3a24"),
-      paint(new THREE.ConeGeometry(0.19, 0.6, 5, 1, true).translate(0, 0.55, 0), "#2b3f24", 0.3),
-      paint(new THREE.ConeGeometry(0.12, 0.35, 5, 1, true).translate(0, 0.84, 0), "#33492b", 0.2),
-    ])!;
-    const broad = mergeGeometries([
-      paint(new THREE.CylinderGeometry(0.02, 0.035, 0.4, 5, 1, true).translate(0, 0.2, 0), "#5a4330"),
-      paint(new THREE.IcosahedronGeometry(0.3, 1).scale(1, 0.85, 1).translate(0, 0.62, 0), "#56702c", 0.3),
-    ])!;
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-    const mk = (geo: THREE.BufferGeometry, list: typeof c.trees, shadows: boolean) => {
-      const im = new THREE.InstancedMesh(geo, mat, Math.max(1, list.length));
-      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc2 = new THREE.Vector3(), p = new THREE.Vector3();
-      const col = new THREE.Color();
+    const mat = new THREE.MeshLambertMaterial({ map: atlas, alphaTest: 0.42, side: THREE.DoubleSide, alphaToCoverage: true, color: new THREE.Color(0.85, 0.85, 0.85) });
+    const all = [...c.trees, ...c.farTrees];
+    for (let v = 0; v < 3; v++) {
+      const list = all.filter((t) => Math.floor(hash2(t.x * 1.7, t.z * 0.3) * 3) === v);
+      if (!list.length) continue;
+      const im = new THREE.InstancedMesh(card(v), mat, list.length);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s2 = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color();
       list.forEach((t, i) => {
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash2(t.x, t.z) * Math.PI * 2);
-        const w = t.h * (0.85 + hash2(t.z, t.x) * 0.35);
-        sc2.set(w, t.h, w); p.set(t.x, t.y0 - 0.2, t.z);
-        m4.compose(p, q, sc2); im.setMatrixAt(i, m4);
-        const k = 0.85 + hash2(t.x * 3, t.z) * 0.35;
-        im.setColorAt(i, col.setRGB(k, k * (0.95 + hash2(t.z, 1) * 0.1), k * 0.9));
+        const hh = t.h * 1.04;
+        const w = hh * (t.kind === 0 ? 0.95 + hash2(t.z, t.x) * 0.3 : 1.3);
+        s2.set(w, hh, w); p.set(t.x, t.y0 - 0.15, t.z);
+        m4.compose(p, q, s2); im.setMatrixAt(i, m4);
+        const k = 0.88 + hash2(t.x * 3, t.z) * 0.28;
+        im.setColorAt(i, col.setRGB(k * 1.02, k, k * 0.92));
       });
-      im.count = list.length;
-      im.castShadow = shadows; im.receiveShadow = false;
       im.instanceMatrix.needsUpdate = true;
+      im.castShadow = false; // NAIP already carries the real tree shadows
       this.scene.add(im);
-    };
-    const near = c.trees, far = c.farTrees;
-    mk(pineNear, near.filter((t) => t.kind === 0), true);
-    mk(broad, near.filter((t) => t.kind !== 0), true);
-    mk(pineFar, far.filter((t) => t.kind === 0), false);
-    const fb = far.filter((t) => t.kind !== 0);
-    if (fb.length) mk(broad, fb, false);
+    }
   }
 
   private buildTeeMarkers(): void {
@@ -626,7 +648,18 @@ export class World {
     this.ball.scale.setScalar(r);
     this.ballGlow.position.copy(this.ball.position);
     this.ballGlow.scale.setScalar(r * 2.2);
-    (this.ballGlow.material as THREE.MeshBasicMaterial).opacity = Math.min(0.28, d / 300);
+    (this.ballGlow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.14, Math.min(0.28, d / 300));
+    const bx = this.ball.position.x, bz = this.ball.position.z;
+    const gy = this.course.inBounds(bx, bz) ? this.course.heightAt(bx, bz) : this.ball.position.y - r;
+    const air = this.ball.position.y - r - gy;
+    this.contact.visible = air < 3;
+    if (this.contact.visible) {
+      const nn = this.course.normalAt(bx, bz);
+      this.contact.position.set(bx, gy + 0.01, bz);
+      this.contact.lookAt(bx + nn.x, gy + 0.01 + nn.y, bz + nn.z);
+      this.contact.scale.setScalar(r * 3.4 * (1 + air * 0.4));
+      (this.contact.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.85 - air * 0.3);
+    }
     // flag sway + pull
     this.flagPull += (this.flagPullTarget - this.flagPull) * (1 - Math.exp(-dt * 3));
     const pos = this.cloth.geometry.attributes.position!;
