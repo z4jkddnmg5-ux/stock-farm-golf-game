@@ -10,7 +10,7 @@ describe("golden-hour atmosphere", () => {
     expect(C.fog_pars_fragment).toContain("uniform float fogDensity");
     expect(C.fog_fragment).toContain("atmHaze(fDir)");
     expect(C.fog_vertex).toContain("vFogWorld");
-    expect(C.fog_pars_fragment.match(/vec3 atmHaze/g)?.length).toBe(1);
+    expect((C.fog_pars_fragment ?? "").match(/vec3 atmHaze/g)?.length).toBe(1);
   });
   it("sky + haze share one GLSL source and a normalised, above-horizon sun", () => {
     expect(ATMOS_GLSL).toContain("vec3 atmSky(vec3 d)");
