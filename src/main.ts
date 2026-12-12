@@ -8,6 +8,7 @@ import { Sfx } from "./audio";
 import { CLUBS, YD, aimDir, autoSelectClub, club, recommendPower, simulateShot, yawTo, type ClubId, type ShotResult } from "./physics";
 import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } from "./scoring";
 import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
+import { MiniCamp } from "./minicamp/controller";
 import { Tanner, clubCategory, thirdPersonCam } from "./tanner";
 
 interface ManifestHole { hole: number; par: number; strokeIndex?: number; data: string; naip: string; tees: Record<string, number>; elevChangeFt: number }
@@ -65,6 +66,61 @@ let tanner: Tanner;
 let pendingImpact: (() => void) | null = null;
 let impactDelay = 0;
 const meter = { phase: 0, value: 0, power: 0, acc: 0 };
+// ---------------- Mini-Camp ----------------
+let mc: MiniCamp | null = null;
+interface SavedRound { hole: number; ball: V3; strokes: number; stats: HoleStats; lie: Surface; onGreenYet: boolean; mode: Mode }
+let savedRound: SavedRound | null = null;
+/** swap hole geometry only (Mini-Camp): the stroke-play round, its card and mulligans are untouched */
+async function loadCourse(n: number): Promise<void> {
+  if (course && course.data.hole === n) return;
+  mode = "loading";
+  $("loading").textContent = "Loading Hole " + n + "…";
+  $("loading").classList.remove("hide");
+  try {
+    const data = await holeData(n);
+    course = new Course(data, shared);
+    await Promise.race([world.loadHole(course), timeout(15000)]);
+  } finally { $("loading").classList.add("hide"); }
+}
+function createMiniCamp(): MiniCamp {
+  return new MiniCamp({
+    world, sfx,
+    course: () => course,
+    loadCourse,
+    setupShot(o) {
+      for (const id of ["complete", "picker", "scorecard", "restart", "intro"]) $(id).classList.add("hide");
+      ball = { ...o.ball }; strokes = o.shotNo - 1; stats = newStats(); onGreenYet = false; shot = null;
+      wind = { mph: o.wind.mph, deg: o.wind.deg, x: o.wind.x, z: o.wind.z }; world.setWind(wind.x, wind.z);
+      world.clearTracer(); world.setFlagPulled(false);
+      mode = "aim"; prepareAim(true);
+      if (o.club) clubId = o.club;
+      if (o.aim) yaw = yawTo(ball, { x: o.aim.x, y: 0, z: o.aim.z });
+      world.setGreenGrid(clubId === "P");
+      previewDirty = true; aimCamera(true); updateHud();
+    },
+    mode: () => mode,
+    shotT: () => shotT,
+    setHud(a, b) { $("hud-hole").textContent = a; $("hud-round").textContent = b; },
+    enter() {
+      savedRound = { hole: course.data.hole, ball: { ...ball }, strokes, stats: JSON.parse(JSON.stringify(stats)) as HoleStats, lie, onGreenYet, mode };
+    },
+    exit() { void exitMiniCamp(); },
+    forceMiss() { mode = "done"; meter.phase = 0; world.showPreview(null, null); updateHud(); },
+    storage() { try { return window.localStorage; } catch { return null; } },
+  });
+}
+/** leave Mini-Camp: reload the stroke-play hole and put the ball back exactly where the round left it */
+async function exitMiniCamp(): Promise<void> {
+  const s = savedRound; savedRound = null;
+  if (!s) return;
+  await loadCourse(s.hole);
+  ball = { ...s.ball }; strokes = s.strokes; stats = s.stats; onGreenYet = s.onGreenYet; shot = null;
+  world.clearTracer(); world.setFlagPulled(false);
+  newWind(); applyHoleUi();
+  if (s.mode === "intro") { mode = "intro"; resetHole(); $("intro").classList.remove("hide"); introCamera(); updateHud(); return; }
+  if (s.mode === "done") { mode = "done"; world.setBall(ball); showComplete(); return; }
+  mode = "aim"; prepareAim(true);
+}
 
 function fmtDist(m: number, onGreen: boolean): string {
   const yd = m / YD;
@@ -95,6 +151,7 @@ async function boot(): Promise<void> {
   window.addEventListener("resize", onResize);
   await Promise.race([world.ready, timeout(15000)]);
   bindInput();
+  mc = createMiniCamp();
   newWind();
   applyHoleUi();
   resetHole();
@@ -131,7 +188,7 @@ async function boot(): Promise<void> {
   };
   requestAnimationFrame(loop);
   (window as unknown as { __golf: unknown }).__golf = { get mode() { return mode; }, get ball() { return ball; }, get strokes() { return strokes; },
-    get hole() { return round.current; }, get mulligans() { return round.mulligans; }, get mull() { return [...round.mull]; }, restartNine: (n: Nine) => restartNine(n), restartRound: () => restartRound(), openScorecard: () => openScorecard(false), openPicker: () => openPicker(), get vegCounts() { return world.vegCounts; }, get canMulligan() { return round.canMulligan(); }, get totals() { return round.totals(); }, get rows() { return round.rows(); },
+    get hole() { return round.current; }, get mulligans() { return round.mulligans; }, get mull() { return [...round.mull]; }, restartNine: (n: Nine) => restartNine(n), restartRound: () => restartRound(), openScorecard: () => openScorecard(false), openPicker: () => openPicker(), get vegCounts() { return world.vegCounts; }, get minicamp() { return mc; }, get shotT() { return shotT; }, get recommended() { return recommended; }, get yaw() { return yaw; }, get courseHole() { return course.data.hole; }, get canMulligan() { return round.canMulligan(); }, get totals() { return round.totals(); }, get rows() { return round.rows(); },
     loadHole: (n: number) => loadHole(n), mulligan: () => takeMulligan(), autoplay: () => autoplay(), finish() { fireImpact(); if (mode === "flight" && shot) shotT = shot.duration; }, tanner: () => tanner, get swingPhase() { return tanner.anim.phase; }, strike(p: number, a: number) { if (mode !== "aim") return; meter.power = p; meter.acc = a; strike(); }, setYaw(y: number) { yaw = y; previewDirty = true; aimCamera(); }, get shot() { return shot && { events: shot.events.map((e) => e.type + ":" + (e.surface ?? "") + "@" + e.p.z.toFixed(0)), total: shot.total, carry: shot.carry }; }, world, course };
 }
 
@@ -172,7 +229,7 @@ function applyHoleUi(): void {
 }
 
 function openPicker(): void {
-  if (mode === "flight" || mode === "loading") return;
+  if (mode === "flight" || mode === "loading" || mc?.active) return;
   const g = $("picker-grid");
   g.innerHTML = "";
   for (const h of manifest.holes) {
@@ -223,7 +280,7 @@ function openScorecard(final = false): void {
 }
 
 function takeMulligan(): void {
-  if (!(mode === "aim" || mode === "settle")) return;
+  if (!(mode === "aim" || mode === "settle") || mc?.active) return;
   const s = round.mulligan();
   if (!s) return;
   ball = { ...s.ball }; strokes = s.strokes; stats = s.stats; onGreenYet = s.onGreenYet;
@@ -506,11 +563,12 @@ function swingTap(): void {
   }
 }
 function strike(): void {
-  round.snapshot({ ball: { ...ball }, strokes, lie, stats, onGreenYet, yaw, clubId });
+  if (!mc?.active) round.snapshot({ ball: { ...ball }, strokes, lie, stats, onGreenYet, yaw, clubId });
   const pure = Math.abs(meter.acc) < 0.13;
   meter.phase = 3;
   shotStart = { ...ball };
   shot = simulateShot(course, ball, { club: clubId, power: meter.power, accuracy: pure ? 0 : meter.acc, yaw, wind: { x: wind.x, z: wind.z }, lie }, { seed: (Math.random() * 1e9) | 0 });
+  if (mc?.active) mc.onStrike(shot);
   strokes++; stats.strokes = strokes;
   if (clubId === "P" && lie === "green") stats.putts++;
   // Tanner swings down from wherever the meter left his backswing; ball, sound, divot and tracer start on his impact frame
@@ -548,6 +606,7 @@ function fireImpact(): void {
   const f = pendingImpact; pendingImpact = null; impactDelay = 0; f();
 }
 function tick(dt: number): void {
+  mc?.update(dt);
   // Tanner: backswing tracks the power meter; the downswing reaches the ball on its own tempo
   if (mode === "swing" && meter.phase === 1) tanner.anim.setBackswing(meter.value);
   if (tanner.update(dt)) fireImpact();
@@ -614,6 +673,16 @@ function flightTick(dt: number): void {
 }
 
 function finishShot(r: ShotResult): void {
+  if (mc?.active) {
+    ball = { ...r.final };
+    world.setBall(ball);
+    lie = r.penalty === "ob" ? course.surfaceAt(ball.x, ball.z) : r.finalSurface;
+    if (r.holed) world.setFlagPulled(true);
+    mode = "done";
+    updateHud();
+    mc.onShotFinished(r);
+    return;
+  }
   fireImpact();
   const wasTee = strokes === 1;
   if (r.penalty) {
@@ -735,7 +804,7 @@ function bindInput(): void {
   $("sc-again").addEventListener("click", () => { sfx.unlock(); $("scorecard").classList.add("hide"); restartRound(); });
   $("btn-mull").addEventListener("click", () => { sfx.unlock(); takeMulligan(); });
   $("btn-restart").addEventListener("click", () => {
-    if (mode === "flight" || mode === "loading") return;
+    if (mode === "flight" || mode === "loading" || mc?.active) return;
     sfx.unlock();
     $("rs-hole").textContent = "Restart Hole " + round.current;
     $("rs-mull").textContent = NINE_NAME[round.nine] + ": " + round.mulligans + "/3 mulligans left · 3 per nine";
