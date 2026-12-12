@@ -362,7 +362,7 @@ function aimCamera(snap = false): void {
  *  lidar pines crowd the frame least (trees stay where they are; only the camera moves). */
 function frameAddress(dir: { x: number; z: number }, lx: number, lz: number): { back: number; up: number; side: number } {
   const cands: { back: number; up: number; side: number }[] = [];
-  for (const back of [9.5, 7.5, 12]) for (const up of [7.6, 10.5, 14]) for (const side of [0, -2.5, 2.5, -4.5, 4.5]) cands.push({ back, up, side });
+  for (const back of [9.5, 7.5, 11]) for (const up of [7.6, 10.5]) for (const side of [0, -2.5, 2.5]) cands.push({ back, up, side });
   const near = course.trees.filter((t) => Math.hypot(t.x - ball.x, t.z - ball.z) < Math.hypot(lx - ball.x, lz - ball.z) + 20);
   // sight lines to the landing zone (centre, both edges) and the near fairway
   const lh = course.inBounds(lx, lz) ? course.heightAt(lx, lz) : ball.y;
@@ -371,7 +371,7 @@ function frameAddress(dir: { x: number; z: number }, lx: number, lz: number): { 
     const x = ball.x + (lx - ball.x) * f + dir.z * lat, z = ball.z + (lz - ball.z) * f - dir.x * lat;
     tgts.push({ x, y: (course.inBounds(x, z) ? course.heightAt(x, z) : lh) + 1, z });
   }
-  let best = cands[0]!, bestS = Infinity;
+  let best = cands[0]!, bestS = Infinity, base = Infinity;
   for (const c of cands) {
     const cx = ball.x - dir.x * c.back + dir.z * c.side, cz = ball.z - dir.z * c.back - dir.x * c.side, cy = ball.y + c.up;
     let blocked = 0, n = 0;
@@ -384,18 +384,12 @@ function frameAddress(dir: { x: number; z: number }, lx: number, lz: number): { 
         if (Math.hypot(tr.x - x, tr.z - z) < tr.r * (1 - (y - tr.y0) / tr.h * 0.5) + 0.4) { blocked++; break; }
       }
     }
-    // big crowns right beside / just ahead of the camera crowd the frame even when the sight lines are open
-    const fx = lx - cx, fz = lz - cz, fl = Math.hypot(fx, fz) || 1, ux = fx / fl, uz = fz / fl;
-    let crowd = 0;
-    for (const tr of near) {
-      const vx = tr.x - cx, vz = tr.z - cz, fwd = vx * ux + vz * uz;
-      if (fwd < 1 || fwd > 30 || tr.y0 + tr.h < cy - 2) continue;
-      const lat = Math.abs(vx * uz - vz * ux), ang = Math.atan(lat / fwd), half = Math.atan((tr.r + 1) / fwd);
-      if (ang - half < 0.55) crowd += half * (1 - Math.min(1, fwd / 30));
-    }
-    const score = blocked / n + crowd * 0.35 + Math.abs(c.side) * 0.012 + Math.abs(c.back - 9.5) * 0.004 + (c.up - 7.6) * 0.006;
+    const score = blocked / n + Math.abs(c.side) * 0.012 + Math.abs(c.back - 9.5) * 0.004 + (c.up - 7.6) * 0.006;
+    if (c === cands[0]) base = score;
     if (score < bestS) { bestS = score; best = c; }
   }
+  // the classic straight-behind view wins unless real trees clearly block the line to the landing zone
+  if (base < 0.22 || base - bestS < 0.12) { best = cands[0]!; bestS = base; }
   (window as unknown as { __frame: unknown }).__frame = { ...best, score: +bestS.toFixed(3) };
   return best;
 }
