@@ -8,6 +8,7 @@ import { Sfx } from "./audio";
 import { CLUBS, YD, aimDir, autoSelectClub, club, recommendPower, simulateShot, yawTo, type ClubId, type ShotResult } from "./physics";
 import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } from "./scoring";
 import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
+import { Tanner, clubCategory, thirdPersonCam } from "./tanner";
 
 interface ManifestHole { hole: number; par: number; strokeIndex?: number; data: string; naip: string; tees: Record<string, number>; elevChangeFt: number }
 interface Manifest { course: string; place: string; holes: ManifestHole[]; shared: string }
@@ -59,6 +60,10 @@ let settleT = 0;
 let onGreenYet = false;
 let recommended = 1;
 let previewDirty = true;
+/** Tanner, the default 3rd-person golfer; the ball launches on his impact frame */
+let tanner: Tanner;
+let pendingImpact: (() => void) | null = null;
+let impactDelay = 0;
 const meter = { phase: 0, value: 0, power: 0, acc: 0 };
 
 function fmtDist(m: number, onGreen: boolean): string {
@@ -83,6 +88,9 @@ async function boot(): Promise<void> {
   round.startHole(startHole);
   course = new Course(data, shared);
   world = new World($("game") as unknown as HTMLCanvasElement, course);
+  tanner = new Tanner();
+  world.scene.add(tanner);
+  window.addEventListener("pagehide", () => tanner.dispose());
   onResize();
   window.addEventListener("resize", onResize);
   await Promise.race([world.ready, timeout(15000)]);
@@ -124,7 +132,7 @@ async function boot(): Promise<void> {
   requestAnimationFrame(loop);
   (window as unknown as { __golf: unknown }).__golf = { get mode() { return mode; }, get ball() { return ball; }, get strokes() { return strokes; },
     get hole() { return round.current; }, get mulligans() { return round.mulligans; }, get mull() { return [...round.mull]; }, restartNine: (n: Nine) => restartNine(n), restartRound: () => restartRound(), openScorecard: () => openScorecard(false), openPicker: () => openPicker(), get vegCounts() { return world.vegCounts; }, get canMulligan() { return round.canMulligan(); }, get totals() { return round.totals(); }, get rows() { return round.rows(); },
-    loadHole: (n: number) => loadHole(n), mulligan: () => takeMulligan(), autoplay: () => autoplay(), finish() { if (mode === "flight" && shot) shotT = shot.duration; }, strike(p: number, a: number) { if (mode !== "aim") return; meter.power = p; meter.acc = a; strike(); }, setYaw(y: number) { yaw = y; previewDirty = true; aimCamera(); }, get shot() { return shot && { events: shot.events.map((e) => e.type + ":" + (e.surface ?? "") + "@" + e.p.z.toFixed(0)), total: shot.total, carry: shot.carry }; }, world, course };
+    loadHole: (n: number) => loadHole(n), mulligan: () => takeMulligan(), autoplay: () => autoplay(), finish() { fireImpact(); if (mode === "flight" && shot) shotT = shot.duration; }, tanner: () => tanner, get swingPhase() { return tanner.anim.phase; }, strike(p: number, a: number) { if (mode !== "aim") return; meter.power = p; meter.acc = a; strike(); }, setYaw(y: number) { yaw = y; previewDirty = true; aimCamera(); }, get shot() { return shot && { events: shot.events.map((e) => e.type + ":" + (e.surface ?? "") + "@" + e.p.z.toFixed(0)), total: shot.total, carry: shot.carry }; }, world, course };
 }
 
 function prefetch(n: number): void { if (n >= 1 && n <= HOLES) void holeData(n).catch(() => undefined); }
@@ -290,6 +298,8 @@ function resetHole(): void {
   world.clearTracer();
   world.setFlagPulled(false);
   $("complete").classList.add("hide");
+  clubId = "D"; yaw = yawTo(ball, course.pin);
+  placeTanner();
 }
 
 function prepareAim(snap = false): void {
@@ -304,6 +314,8 @@ function prepareAim(snap = false): void {
   world.setFlagPulled(false);
   world.setGreenGrid(clubId === "P" || (lie === "fringe" && d < 30));
   meter.phase = 0; meter.value = 0;
+  pendingImpact = null;
+  tanner.setClub(clubCategory(clubId));
   camMode = "play";
   previewDirty = true;
   aimCamera(snap);
@@ -346,8 +358,16 @@ function smartYaw(base: number): number {
   return best;
 }
 
+/** Stand Tanner at address to the ball (current club, aim line, real terrain under each foot). */
+function placeTanner(): void {
+  const cat = clubCategory(clubId);
+  if (tanner.cat !== cat) tanner.setClub(cat);
+  tanner.placeAtBall(ball, yaw, (x, z) => (course.inBounds(x, z) ? course.heightAt(x, z) : ball.y));
+}
+function groundAt(x: number, z: number): number { return course.inBounds(x, z) ? course.heightAt(x, z) : ball.y; }
 function aimCamera(snap = false): void {
   const dir = aimDir(yaw);
+  if (mode === "aim" || mode === "swing" || mode === "intro" || mode === "settle") placeTanner();
   const d = Math.hypot(course.pin.x - ball.x, course.pin.z - ball.z);
   const by = ball.y;
   if (camMode === "green") {
@@ -363,20 +383,11 @@ function aimCamera(snap = false): void {
     return;
   }
   world.setGreenGrid(clubId === "P" || (lie === "fringe" && d < 30));
-  if (clubId === "P") {
-    const back = 2.3 + Math.min(d, 20) * 0.12, up = 0.85 + Math.min(d, 20) * 0.06;
-    const look = Math.min(d, 7);
-    const lx = ball.x + dir.x * look, lz = ball.z + dir.z * look;
-    world.setCamera(new THREE.Vector3(ball.x - dir.x * back, course.heightAt(ball.x - dir.x * back, ball.z - dir.z * back) + up, ball.z - dir.z * back),
-      new THREE.Vector3(lx, course.heightAt(lx, lz) + 0.1, lz), snap, 4);
-  } else {
-    // look out to the landing zone so the fairway below an elevated tee reads clearly
-    const look = Math.min(Math.max(d, 40), club(clubId).carryYd * YD * 0.9);
-    const lx = ball.x + dir.x * look, lz = ball.z + dir.z * look;
-    const lh = course.inBounds(lx, lz) ? course.heightAt(lx, lz) : by;
-    const f = frameAddress(dir, lx, lz);
-    world.setCamera(new THREE.Vector3(ball.x - dir.x * f.back + dir.z * f.side, by + f.up, ball.z - dir.z * f.back - dir.x * f.side), new THREE.Vector3(lx + dir.z * f.side * 0.3, lh, lz - dir.x * f.side * 0.3), snap, 4);
-  }
+  // classic 3rd-person view behind Tanner: on the target line, Tanner just left of centre, ball + line + landing area open
+  const look = clubId === "P" ? Math.min(d, 6) : Math.min(Math.max(d, 40), club(clubId).carryYd * YD * 0.9);
+  const cf = thirdPersonCam(ball, dir, clubCategory(clubId), groundAt, look);
+  void by;
+  world.setCamera(cf.pos, cf.look, snap, 4);
 }
 
 /** Address-camera framing: try a few real-world camera spots behind the ball and keep the one where the real
@@ -497,18 +508,24 @@ function swingTap(): void {
 function strike(): void {
   round.snapshot({ ball: { ...ball }, strokes, lie, stats, onGreenYet, yaw, clubId });
   const pure = Math.abs(meter.acc) < 0.13;
-  if (pure && clubId !== "P") { sfx.pure(); flash(); }
   meter.phase = 3;
   shotStart = { ...ball };
   shot = simulateShot(course, ball, { club: clubId, power: meter.power, accuracy: pure ? 0 : meter.acc, yaw, wind: { x: wind.x, z: wind.z }, lie }, { seed: (Math.random() * 1e9) | 0 });
   strokes++; stats.strokes = strokes;
-  if (clubId === "P") { sfx.putt(meter.power); if (lie === "green") stats.putts++; world.setFlagPulled(true); }
-  else if (clubId === "D" || clubId === "3W") sfx.driver(meter.power);
-  else if (lie === "bunker") { sfx.bunker(); world.puff(ball, "sand"); }
-  else sfx.iron(meter.power);
-  if (clubId !== "P" && lie !== "bunker") world.puff(ball, "grass");
-  const accTxt = clubId === "P" ? "" : pure ? "PURE" : meter.acc > 0.6 ? "Slice" : meter.acc > 0 ? "Fade" : meter.acc < -0.6 ? "Hook" : "Draw";
-  if (accTxt) toast(accTxt, Math.round(meter.power * 100) + "% power", pure);
+  if (clubId === "P" && lie === "green") stats.putts++;
+  // Tanner swings down from wherever the meter left his backswing; ball, sound, divot and tracer start on his impact frame
+  const c = clubId, l = lie, power = meter.power, acc = meter.acc, at = { ...ball };
+  pendingImpact = () => {
+    if (pure && c !== "P") { sfx.pure(); flash(); }
+    if (c === "P") { sfx.putt(power); world.setFlagPulled(true); }
+    else if (c === "D" || c === "3W") sfx.driver(power);
+    else if (l === "bunker") { sfx.bunker(); world.puff(at, "sand"); }
+    else sfx.iron(power);
+    if (c !== "P" && l !== "bunker") world.puff(at, "grass");
+    const accTxt = c === "P" ? "" : pure ? "PURE" : acc > 0.6 ? "Slice" : acc > 0 ? "Fade" : acc < -0.6 ? "Hook" : "Draw";
+    if (accTxt) toast(accTxt, Math.round(power * 100) + "% power", pure);
+  };
+  impactDelay = tanner.anim.startDownswing(power);
   mode = "flight"; shotT = 0; shotEvt = 0; landedAt = -1; fast = false;
   camMode = "play";
   world.clearTracer();
@@ -526,7 +543,15 @@ function samplePath(r: ShotResult, t: number): V3 {
   return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k };
 }
 
+function fireImpact(): void {
+  if (!pendingImpact) return;
+  const f = pendingImpact; pendingImpact = null; impactDelay = 0; f();
+}
 function tick(dt: number): void {
+  // Tanner: backswing tracks the power meter; the downswing reaches the ball on its own tempo
+  if (mode === "swing" && meter.phase === 1) tanner.anim.setBackswing(meter.value);
+  if (tanner.update(dt)) fireImpact();
+  if (pendingImpact) { impactDelay -= dt; if (impactDelay < -0.25) fireImpact(); }
   if (mode === "swing") {
     if (meter.phase === 1) {
       meter.value += dt / (clubId === "P" ? 1.35 : 1.05);
@@ -552,6 +577,7 @@ function tick(dt: number): void {
 
 function flightTick(dt: number): void {
   const r = shot!;
+  if (pendingImpact) return; // ball sits until the club gets there
   const rolling = landedAt >= 0;
   shotT += dt * (fast ? 3.2 : rolling ? (clubId === "P" ? 1 : 1.6) : 1.15);
   const p = samplePath(r, shotT);
@@ -577,7 +603,7 @@ function flightTick(dt: number): void {
   if (clubId === "P") {
     const dir = aimDir(yaw);
     world.setCamera(new THREE.Vector3(p.x - dir.x * 2.8, course.heightAt(p.x - dir.x * 2.8, p.z - dir.z * 2.8) + 1.05, p.z - dir.z * 2.8), new THREE.Vector3(p.x + dir.x * 2, p.y, p.z + dir.z * 2), false, 3);
-  } else if (shotT > 0.45) {
+  } else if (shotT > 0.75) { // hold the 3rd-person view a beat: Tanner's high finish as the ball climbs away
     const v = samplePath(r, Math.max(0, shotT - 0.25));
     let hx = p.x - v.x, hz = p.z - v.z; const hl = Math.hypot(hx, hz);
     if (hl < 0.05) { const d = aimDir(yaw); hx = d.x; hz = d.z; } else { hx /= hl; hz /= hl; }
@@ -588,6 +614,7 @@ function flightTick(dt: number): void {
 }
 
 function finishShot(r: ShotResult): void {
+  fireImpact();
   const wasTee = strokes === 1;
   if (r.penalty) {
     strokes++; stats.penalties++; stats.strokes = strokes;
