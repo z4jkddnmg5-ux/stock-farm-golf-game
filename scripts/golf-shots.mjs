@@ -8,7 +8,7 @@ const shots = (process.argv[5] || "menu,range,rangecard,putting").split(",");
 const out = new URL("../tmp-verify/", import.meta.url).pathname;
 const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 for (const prof of profs) {
-  const opt = prof === "mobile" ? { ...devices["iPhone 13"], viewport: { width: 390, height: 664 }, deviceScaleFactor: +(process.env.DSF || 3) } : { viewport: { width: 1280, height: 760 } };
+  const opt = prof === "mobile" ? { ...devices["iPhone 13"], viewport: { width: +(process.env.MW || 390), height: +(process.env.MH || 664) }, deviceScaleFactor: +(process.env.DSF || 3) } : { viewport: { width: 1280, height: 760 } };
   delete opt.defaultBrowserType;
   const ctx = await browser.newContext(opt); const page = await ctx.newPage(); page.setDefaultTimeout(300000);
   const errs = [];
@@ -34,7 +34,8 @@ for (const prof of profs) {
       else if (s === "rangecard") { await G(() => { window.__golf.strike(0.97, 0); window.__golf.advance(30, "settle"); }); await settle(300); await snap("rangecard"); const r = await G(() => window.__golf.range); console.log("  range", JSON.stringify(r)); }
       else if (s === "putting") { await G(() => window.__golf.practice("putting")); await waitMode("aim"); await G(() => window.__golf.world.ready); await settle(4000); await snap("putting"); }
       else if (s === "puttresult") { await G(() => { window.__golf.strike(window.__golf.recommended, 0); window.__golf.advance(30, "settle"); }); await settle(200); await snap("puttresult"); console.log("  putt", JSON.stringify(await G(() => window.__golf.putt))); }
-      else if (s === "begin") { await G(() => document.getElementById("start").click()); await waitMode("aim"); await settle(2000); }
+      else if (s.startsWith("spot:")) { const [, kind, lo, hi] = s.split(":"); const p = await G(([k, a, b]) => { const g = window.__golf; const q = g.findSpot(k, +a, +b); if (q) g.placeBall(q.x, q.z); return q && { ...q, lie: g.lie ?? null, club: g.clubId }; }, [kind, lo, hi]); await G(() => window.__golf.world.ready); await settle(4000); console.log("  spot", kind, JSON.stringify(p)); await snap("spot-" + kind); }
+      else if (s === "begin") { await G(() => document.getElementById("start").click()); await waitMode("aim", 600000); await settle(2000); }
       else if (s.startsWith("golfer:")) { const id = s.slice(7); await G((id) => window.__golf.chooseGolfer(id), id); await G(() => window.__golf.golfer().modelReady); await settle(2500); console.log("  golfer", await G(() => window.__golf.golferId)); }
       else if (s === "round") { await G(() => window.__golf.resume()); await waitMode("aim"); await settle(3000); await snap("round"); }
       else if (s === "menu2") { await G(() => window.__golf.menu()); await settle(800); await snap("menu2"); }
@@ -47,7 +48,7 @@ for (const prof of profs) {
         const r = await G(([at, cam]) => {
           const g = window.__golf, p = g.golfer();
           p.preview(isNaN(+at) ? at : +at);
-          const C = { face: [[0, 1.0, 4.2], [0, 0.95, 0.2]], dtl: [[-4.6, 1.25, 0.35], [0, 0.9, 0.35]], close: [[0.75, 1.62, 1.25], [0.05, 1.5, 0.05]], hands: [[0.5, 1.05, 1.6], [0, 0.75, 0.35]], back: [[2.6, 1.6, -2.6], [0, 1.0, 0.3]] }[cam || "face"];
+          const C = { face: [[0, 1.0, 4.2], [0, 0.95, 0.2]], dtl: [[-4.6, 1.25, 0.35], [0, 0.9, 0.35]], close: [[0.75, 1.62, 1.25], [0.05, 1.5, 0.05]], hands: [[0.5, 1.05, 1.6], [0, 0.75, 0.35]], back: [[2.6, 1.6, -2.6], [0, 1.0, 0.3]], portrait: [[0.05, 0.95, 1.45], [0, 1.5, 0.3]], portrait34: [[0.95, 1.02, 1.15], [0, 1.5, 0.3]] }[cam || "face"];
           if (C) { const T = p.matrixWorld; const V = (a) => new (p.position.constructor)(a[0], a[1], a[2]).applyMatrix4(T); g.world.setCamera(V(C[0]), V(C[1]), true); }
           const h = p.clubHeadWorld(); return { phase: p.anim.phase, t: p.anim.time, head: [h.x, h.y, h.z], ball: g.ball, miss: p.impactMiss, imp: p.meta.clips };
         }, [at, cam]);

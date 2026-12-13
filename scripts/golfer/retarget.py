@@ -197,6 +197,13 @@ CLUBS = {
 PUTT_AMP = 2.6  # the mocap putt is a 5 cm hand stroke; the game blends this down toward address for short putts
 POSTURE = {"driver": (0.20, 0.035), "wood": (0.22, 0.04), "iron": (0.26, 0.05), "wedge": (0.27, 0.055), "putter": (0.30, 0.04)}
 BALL_R = 0.02135
+# ball position: the feet are planted STANCE m back (toward the trail side) of the mocap feet with leg IK (pelvis, torso,
+# arms and club path untouched), and the address shaft lean is solved so the ball sits BALL_X m ahead of the stance
+# centre: driver off the lead heel, moving back through the woods and irons to the middle of the stance for the wedge
+STANCE = {"driver": 0.14, "wood": 0.12, "iron": 0.10, "wedge": 0.09, "putter": 0.05}
+BALL_X = {"driver": 0.19, "wood": 0.13, "iron": 0.045, "wedge": 0.0, "putter": 0.04}
+LEAN_RANGE = (-9.0, 12.0)
+CUR = {"stance": 0.0}
 SWEET = {"driver": 0.05, "wood": 0.04, "iron": 0.032, "wedge": 0.03, "putter": 0.045}  # heel (shaft line) -> sweet spot along the toe
 X = Vector((1, 0, 0))
 
@@ -252,7 +259,7 @@ def body_pose(src, f, tilt, drop, corr=None, cock=0.0):
     pa = src.solve(f, {}, tilt, drop)
     over = {}
     for s in "lr":
-        S = pa["thigh_" + s].translation; W = base["foot_" + s].translation
+        S = pa["thigh_" + s].translation; W = base["foot_" + s].translation - Vector((CUR["stance"], 0, 0))
         K0 = base["calf_" + s].translation
         E, Wr = two_bone(S, W, *LEG_L[s], K0 + (K0 - (S + W) / 2) * 1.0 + Vector((0, -0.05, 0)))
         over["thigh_" + s] = aim(pa, "thigh_" + s, E - S)
@@ -289,11 +296,28 @@ def body_pose(src, f, tilt, drop, corr=None, cock=0.0):
 
 def full_pose(src, f, tilt, drop, corr, K, HR_rel, cock=0.0):
     p1, over = body_pose(src, f, tilt, drop, corr, cock)
+    over = dict(over)
     club = p1["hand_l"] @ K
     HR = club @ HR_rel
-    W = HR.translation; S = p1["upperarm_r"].translation; El = p1["lowerarm_r"].translation
+    W = HR.translation
+    # trail shoulder reach: when the grip is beyond the trail arm, protract the trail clavicle (max ~18 deg) so the
+    # shoulder comes forward onto the reach line, the way a golfer's trail shoulder works down and in at address/impact
+    for _ in range(3):
+        S = p1["upperarm_r"].translation; El = p1["lowerarm_r"].translation
+        E, Wreach = two_bone(S, W, *ARM_R, El + (El - (S + W) / 2) * 0.8)
+        gap = W - Wreach
+        if gap.length < 0.002: break
+        C0 = p1["clavicle_r"].translation
+        cur = bone_dir(p1, "clavicle_r")
+        want = (S + gap * 1.05) - C0
+        q = cur.rotation_difference(want.normalized())
+        lim = math.radians(18.0)
+        if q.angle > lim: q = Quaternion(q.axis, lim)
+        prev = over.get("clavicle_r", rot3(p1["clavicle_r"]))
+        over["clavicle_r"] = q.to_matrix() @ prev
+        p1 = src.solve(f, over, tilt, drop)
+    S = p1["upperarm_r"].translation; El = p1["lowerarm_r"].translation
     E, Wreach = two_bone(S, W, *ARM_R, El + (El - (S + W) / 2) * 0.8)
-    over = dict(over)
     over["upperarm_r"] = aim(p1, "upperarm_r", E - S)
     over["lowerarm_r"] = aim(p1, "lowerarm_r", Wreach - E)
     over["hand_r"] = rot3(HR)
@@ -310,9 +334,14 @@ def bake(src, f_from, f_to, cat, action_name, ev=None):
     fA = f_from
     TOPFIX.update(ev=None, K=None, cat=None)
     HAND_DELTA["l"] = Matrix.Identity(3)
-    tb_ = math.tan(math.radians(cfg["lean"]))
+    CUR["stance"] = STANCE[cat]
+    lean = cfg["lean"]
+    feet0 = src.solve(fA)
+    stance_x = (feet0["foot_l"].translation.x + feet0["foot_r"].translation.x) / 2 - STANCE[cat]
+    ball_goal = stance_x + BALL_X[cat]
+    tb_ = math.tan(math.radians(lean))
     lo, hi = math.radians(cfg["lie"] - 8), math.radians(cfg["lie"] + 8)
-    for _ in range(3):
+    for _ in range(6):
         pA, _ = body_pose(src, fA, *posture(fA))
         HL = pA["hand_l"]
         G = (HL @ HAND["l"]["g_local"].to_4d()).to_3d()
@@ -324,6 +353,15 @@ def bake(src, f_from, f_to, cat, action_name, ev=None):
         # rotate the lead hand (about its own frame) so the shaft runs diagonally through the fingers, butt at the heel pad
         R0 = rot3(HL) @ HAND_DELTA["l"].inverted()
         HAND_DELTA["l"] = grip_fix(R0, -d, "l")
+        head_x = G.x + d.x * (h / -d.z) + BALL_R
+        lean = max(LEAN_RANGE[0], min(LEAN_RANGE[1], lean + math.degrees(math.atan2(head_x - ball_goal, max(0.3, h)))))
+        tb_ = math.tan(math.radians(lean))
+    # the loop above solved d for the lean of its last-but-one step: redo the shaft with the final lean
+    r = h / cfg["len"]
+    alpha = max(lo, min(hi, math.asin(min(0.999, r / math.sqrt(max(1e-6, 1 - r * r * tb_ * tb_))))))
+    d = Vector((-math.sin(alpha) * tb_, -math.cos(alpha), -math.sin(alpha))).normalized()
+    HAND_DELTA["l"] = grip_fix(rot3(HL) @ HAND_DELTA["l"].inverted(), -d, "l")
+    print(f"  stance: feet back {STANCE[cat]*100:.0f} cm, lean {lean:.1f} deg, ball goal {ball_goal:.3f} (stance centre {stance_x:.3f})")
     print(f"  grip: lead-hand re-orientation {math.degrees(HAND_DELTA['l'].to_quaternion().angle):.0f} deg")
     t = h / -d.z
     Yc = -d; Xc = (X - Yc * X.dot(Yc)).normalized(); Zc = Xc.cross(Yc)
@@ -405,6 +443,8 @@ def bake(src, f_from, f_to, cat, action_name, ev=None):
     prof = {k: round(at(v) * 100, 1) for k, v in (ev or {}).items()}
     print(f"  {action_name}: lie {math.degrees(alpha):.1f} len {t:.3f} miss-before(cm) {None if miss0 is None else [round(x*100,1) for x in miss0]} "
           f"after {None if imp_miss is None else [round(x*100,1) for x in imp_miss]} corr {math.degrees(corr_q.angle):.1f}deg trail-err addr {errs[0]*100:.1f} {prof} max {max(errs)*100:.1f}")
+    print(f"  ball x {ball.x:.3f} = {ball.x - stance_x:+.3f} m from the stance centre (lead ankle {stance_x + 0.27:.3f})")
+    CUR["stance"] = 0.0
     return {"action": act, "frames": len(frames), "heads": heads, "ball": ball, "club": CW, "len": t, "impact": imp_t, "lie": math.degrees(alpha)}
 
 def to_gl_vec(v): return [round(v.x, 5), round(v.z - GROUND, 5), round(-v.y, 5)]

@@ -219,3 +219,14 @@ describe("roster", () => {
     expect(() => saveGolferChoice("tanner", throwing)).not.toThrow();
   });
 });
+
+describe("ball position by club (stance shifted, swing untouched)", () => {
+  it("driver ball is forward (target side) and moves back progressively through the bag to the wedge", () => {
+    const x = (c: keyof typeof DEFAULT_META.clubs) => DEFAULT_META.clubs[c].ball[0];
+    expect(x("driver")).toBeGreaterThan(x("wood"));
+    expect(x("wood")).toBeGreaterThan(x("iron"));
+    expect(x("iron")).toBeGreaterThan(x("wedge"));
+    // driver off the lead heel (~19 cm ahead of stance centre) vs the wedge in the middle of the stance
+    expect(x("driver") - x("wedge")).toBeGreaterThan(0.12);
+  });
+});

@@ -32,19 +32,19 @@ export interface GolferMeta { id: string; name: string; version: number; fps: nu
 export const DEFAULT_META: GolferMeta = {
   id: "tanner", name: "Tanner Marlatt", version: 1, fps: 60,
   clips: {
-    Swing_Driver: { duration: 2.8, takeaway: 0.3333, top: 1.2167, impact: 1.8009, finish: 2.6583, club: "driver" },
-    Swing_Wood: { duration: 2.8, takeaway: 0.3333, top: 1.2167, impact: 1.8008, finish: 2.6583, club: "wood" },
-    Swing_Iron: { duration: 2.8, takeaway: 0.3333, top: 1.2167, impact: 1.7846, finish: 2.6583, club: "iron" },
-    Swing_Wedge: { duration: 2.8, takeaway: 0.3333, top: 1.2167, impact: 1.7844, finish: 2.6583, club: "wedge" },
-    Idle: { duration: 0.517, club: "iron", loop: "pingpong" },
-    Putt: { duration: 2.4167, takeaway: 0.3333, top: 0.9333, impact: 1.6426, finish: 1.925, club: "putter" },
+    Swing_Driver: { duration: 2.8, takeaway: 0.3333, top: 1.2167, impact: 1.801, finish: 2.6583, club: "driver" },
+    Swing_Wood: { duration: 2.8, takeaway: 0.3333, top: 1.2167, impact: 1.801, finish: 2.6583, club: "wood" },
+    Swing_Iron: { duration: 2.8, takeaway: 0.3333, top: 1.2167, impact: 1.7847, finish: 2.6583, club: "iron" },
+    Swing_Wedge: { duration: 2.8, takeaway: 0.3333, top: 1.2167, impact: 1.7846, finish: 2.6583, club: "wedge" },
+    Idle: { duration: 0.5167, club: "iron", loop: "pingpong" },
+    Putt: { duration: 2.4167, takeaway: 0.3333, top: 0.9333, impact: 1.643, finish: 1.925, club: "putter" },
   },
   clubs: {
-    driver: { clip: "Swing_Driver", gripPos: [-0.0551, 0.7806, 0.2639], gripQuat: [-0.3584, 0, 0, 0.9336], shaft: 1.1093, gripToHead: 1.0343, ball: [-0.0337, 0.0214, 1.0059], lie: 48 },
-    wood: { clip: "Swing_Wood", gripPos: [-0.0561, 0.7715, 0.259], gripQuat: [-0.3493, -0.0046, -0.0124, 0.9369], shaft: 1.08, gripToHead: 1.005, ball: [-0.062, 0.0214, 0.957], lie: 49.1 },
-    iron: { clip: "Swing_Iron", gripPos: [-0.0566, 0.7557, 0.2378], gripQuat: [-0.2612, -0.0118, -0.0437, 0.9642], shaft: 0.94, gripToHead: 0.865, ball: [-0.115, 0.0214, 0.7056], lie: 59.7 },
-    wedge: { clip: "Swing_Wedge", gripPos: [-0.0567, 0.7513, 0.229], gripQuat: [-0.2194, -0.0139, -0.0616, 0.9736], shaft: 0.9, gripToHead: 0.825, ball: [-0.141, 0.0214, 0.6112], lie: 64.6 },
-    putter: { clip: "Putt", gripPos: [-0.0541, 0.7597, 0.2143], gripQuat: [-0.1792, -0.0044, -0.0241, 0.9835], shaft: 0.875, gripToHead: 0.8, ball: [-0.0727, 0.0214, 0.5415], lie: 69.3 },
+    driver: { clip: "Swing_Driver", gripPos: [-0.052, 0.7786, 0.2665], gripQuat: [-0.3581, 0.0133, 0.0346, 0.9329], shaft: 1.1094, gripToHead: 1.0344, ball: [0.0484, 0.0214, 1.0057], lie: 48 },
+    wood: { clip: "Swing_Wood", gripPos: [-0.0535, 0.7697, 0.2615], gripQuat: [-0.3501, 0.0067, 0.0178, 0.9365], shaft: 1.0797, gripToHead: 1.0047, ball: [0.007, 0.0214, 0.9596], lie: 49 },
+    iron: { clip: "Swing_Iron", gripPos: [-0.0548, 0.7534, 0.2407], gripQuat: [-0.2669, -0.0039, -0.0142, 0.9636], shaft: 0.94, gripToHead: 0.865, ball: [-0.0595, 0.0214, 0.7178], lie: 59 },
+    wedge: { clip: "Swing_Wedge", gripPos: [-0.0554, 0.749, 0.232], gripQuat: [-0.2282, -0.0083, -0.0354, 0.9729], shaft: 0.9, gripToHead: 0.825, ball: [-0.095, 0.0214, 0.6285], lie: 63.6 },
+    putter: { clip: "Putt", gripPos: [-0.0518, 0.7563, 0.218], gripQuat: [-0.1863, 0.0019, 0.0103, 0.9824], shaft: 0.875, gripToHead: 0.8, ball: [-0.0135, 0.0214, 0.5556], lie: 68.5 },
   },
 };
 

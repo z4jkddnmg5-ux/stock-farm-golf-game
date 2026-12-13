@@ -183,6 +183,10 @@ export class World {
     pg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(300 * 3), 3));
     this.previewDots = new THREE.Points(pg, new THREE.PointsMaterial({ size: 0.7, map: dotTex, color: "#fff1c9", transparent: true, depthWrite: false, sizeAttenuation: true, fog: false }));
     this.previewDots.frustumCulled = false;
+    // a preview dot that passes close to the camera (bunker / short-game cameras) must not balloon into a huge disc
+    (this.previewDots.material as THREE.PointsMaterial).onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace("#include <fog_vertex>", "#include <fog_vertex>\n  gl_PointSize = min(gl_PointSize, 14.0 * " + (Math.min(2, (globalThis.devicePixelRatio || 1))).toFixed(2) + ");");
+    };
     this.scene.add(this.previewDots);
     this.targetRing = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48), new THREE.MeshBasicMaterial({ color: "#ffd87a", transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     this.targetRing.renderOrder = 3;
