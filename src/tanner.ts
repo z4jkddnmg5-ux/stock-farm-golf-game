@@ -7,6 +7,7 @@
  */
 import * as THREE from "three";
 import type { ClubId } from "./physics";
+import { BONE_NAMES, REST, boneFrames, buildBodyGeometries, buildCapGeometries, buildGlassesGeometries, buildHandGeometry, buildHeadGeometries, buildShoeGeometries, fabricNormal } from "./tanner-body";
 
 export type ClubCat = "driver" | "wood" | "iron" | "wedge" | "putter";
 export function clubCategory(id: ClubId | string): ClubCat {
@@ -337,21 +338,6 @@ export function thirdPersonCam(ball: { x: number; y: number; z: number }, dir: {
 }
 
 // ---------------- the rig ----------------
-const UP = V(0, 1, 0);
-function seg(m: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
-  const d = b.clone().sub(a); const l = d.length();
-  m.position.copy(a).addScaledVector(d, 0.5);
-  if (l > 1e-6) m.quaternion.setFromUnitVectors(UP, d.multiplyScalar(1 / l));
-  m.scale.set(1, Math.max(1e-4, l), 1);
-}
-function ellipseLathe(prof: [number, number][], zs: (y: number) => number, segs = 28): THREE.BufferGeometry {
-  const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), segs);
-  const p = g.attributes.position!;
-  for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) * zs(p.getY(i)));
-  g.computeVertexNormals();
-  return g;
-}
-
 export class Tanner extends THREE.Group {
   readonly anim = new SwingAnim();
   cat: ClubCat = "driver";
@@ -361,6 +347,10 @@ export class Tanner extends THREE.Group {
   private clubs = new Map<ClubCat, THREE.Group>();
   private ground: GroundFn = () => 0;
   private texs: THREE.Texture[] = [];
+  /** skeleton bones (flat, children of Tanner) driven from the pose solver */
+  readonly bones: THREE.Bone[] = [];
+  skeleton!: THREE.Skeleton;
+  readonly skinned: THREE.SkinnedMesh[] = [];
   joints!: Joints;
 
   constructor() {
@@ -370,105 +360,91 @@ export class Tanner extends THREE.Group {
     this.setClub("driver");
     this.applyPose(this.anim.current());
   }
-  private mat(o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial { const m = new THREE.MeshStandardMaterial(o); this.mats.push(m); return m; }
+  private mat(o: THREE.MeshPhysicalMaterialParameters): THREE.MeshPhysicalMaterial { const m = new THREE.MeshPhysicalMaterial(o); this.mats.push(m); return m; }
   private geo<T extends THREE.BufferGeometry>(g: T): T { this.geos.push(g); return g; }
-  private mesh(g: THREE.BufferGeometry, m: THREE.Material, name: string, parent: THREE.Object3D = this): THREE.Mesh {
-    const me = new THREE.Mesh(g, m); me.name = name; me.castShadow = true; me.receiveShadow = false; parent.add(me);
+  private tex<T extends THREE.Texture | null>(t: T, rep = 1): T { if (t) { t.repeat.set(rep, rep); this.texs.push(t); } return t; }
+  private mesh(g: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], name: string, parent: THREE.Object3D = this): THREE.Mesh {
+    const me = new THREE.Mesh(this.geo(g), m); me.name = name; me.castShadow = true; me.receiveShadow = false; parent.add(me);
     this.parts[name] = me; return me;
   }
-  private knit(base: string, line: string, scale: number, n = 64): THREE.CanvasTexture | null {
-    if (typeof document === "undefined") return null;
-    const c = document.createElement("canvas"); c.width = c.height = n;
-    const x = c.getContext("2d")!; x.fillStyle = base; x.fillRect(0, 0, n, n);
-    for (let i = 0; i < 900; i++) { x.fillStyle = Math.random() < 0.5 ? line : base; x.globalAlpha = 0.18; x.fillRect(Math.random() * n, Math.random() * n, 1, 2); }
-    x.globalAlpha = 1;
-    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(scale, scale); t.colorSpace = THREE.SRGBColorSpace;
-    this.texs.push(t); return t;
-  }
+  private group(name: string): THREE.Group { const g = new THREE.Group(); g.name = name; this.add(g); this.parts[name] = g; return g; }
 
   private build(): void {
-    const skin = this.mat({ color: "#e9bf9f", roughness: 0.62 });
-    const navy = this.mat({ color: "#1e2a4e", roughness: 0.85, map: this.knit("#ffffff", "#c9d0e0", 6) });
-    const grey = this.mat({ color: "#a4a8ac", roughness: 0.8, map: this.knit("#ffffff", "#e2e4e6", 5) });
-    const black = this.mat({ color: "#121212", roughness: 0.45 });
-    const white = this.mat({ color: "#ecedea", roughness: 0.55 });
-    const capMat = this.mat({ color: "#ffffff", roughness: 0.85, emissive: new THREE.Color("#2a2a2a") });
-    const beard = this.mat({ color: "#4a3324", roughness: 0.95 });
-    const hair = this.mat({ color: "#3a281c", roughness: 0.95 });
-    const lens = this.mat({ color: "#050505", roughness: 0.08, metalness: 0.4 });
-    const sole = this.mat({ color: "#d9d9d6", roughness: 0.8 });
-    const glove = this.mat({ color: "#fafaf7", roughness: 0.6 });
-    // torso (polo) and hips (pants)
-    const chest = new THREE.Group(); chest.name = "chest"; this.add(chest); this.parts.chest = chest;
-    this.mesh(this.geo(ellipseLathe([[0.001, -0.01], [0.148, -0.005], [0.152, 0.1], [0.165, 0.22], [0.178, 0.32], [0.176, 0.38], [0.15, 0.43], [0.09, 0.465], [0.055, 0.475], [0.001, 0.476]], (y) => 0.7 - Math.max(0, y - 0.1) * 0.18)), navy, "polo", chest);
-    const collar = this.mesh(this.geo(new THREE.TorusGeometry(0.06, 0.016, 8, 24)), navy, "collar", chest);
-    collar.rotation.x = Math.PI / 2 - 0.35; collar.position.set(0, 0.465, 0.012); collar.scale.set(1, 0.85, 1);
-    const plack = this.mesh(this.geo(new THREE.BoxGeometry(0.03, 0.11, 0.01)), this.mat({ color: "#18213d", roughness: 0.8 }), "placket", chest);
-    plack.position.set(0, 0.4, 0.103); plack.rotation.x = -0.32;
-    for (let i = 0; i < 2; i++) { const b = this.mesh(this.geo(new THREE.CylinderGeometry(0.006, 0.006, 0.004, 10)), white, "button" + i, chest); b.rotation.x = Math.PI / 2 - 0.32; b.position.set(0, 0.42 - i * 0.04, 0.108 + i * 0.012); }
-    const hips = new THREE.Group(); hips.name = "hips"; this.add(hips); this.parts.hips = hips;
-    this.mesh(this.geo(ellipseLathe([[0.001, -0.15], [0.1, -0.145], [0.152, -0.09], [0.162, 0.0], [0.155, 0.075], [0.001, 0.076]], () => 0.72)), grey, "pants", hips);
-    const belt = this.mesh(this.geo(new THREE.CylinderGeometry(0.158, 0.158, 0.038, 28, 1, true)), black, "belt", hips);
-    belt.scale.z = 0.73; belt.position.y = 0.058;
-    const buckle = this.mesh(this.geo(new THREE.BoxGeometry(0.038, 0.03, 0.01)), this.mat({ color: "#8d8f92", metalness: 0.8, roughness: 0.3 }), "buckle", hips);
-    buckle.position.set(0, 0.058, 0.116);
-    // limbs (unit-length, re-stretched each frame)
-    const cyl = (rt: number, rb: number) => this.geo(new THREE.CylinderGeometry(rt, rb, 1, 14));
-    const ball = (r: number) => this.geo(new THREE.SphereGeometry(r, 16, 12));
+    const nv = (k: "pique" | "twill" | "leather" | "skin" | "cap", rep: number) => this.tex(fabricNormal(k), rep);
+    // PBR-ish fabrics: sheen gives cloth its soft grazing highlight; colours tuned to read true under the Stock Farm sun
+    const navy = this.mat({ color: "#131c30", roughness: 0.9, sheen: 0.35, sheenRoughness: 0.7, sheenColor: new THREE.Color("#2c3956"), normalMap: nv("pique", 9), normalScale: new THREE.Vector2(0.55, 0.55) });
+    const grey = this.mat({ color: "#868d95", roughness: 0.9, sheen: 0.2, sheenRoughness: 0.8, sheenColor: new THREE.Color("#9aa1a9"), normalMap: nv("twill", 7), normalScale: new THREE.Vector2(0.4, 0.4) });
+    const skin = this.mat({ color: "#cf9f86", roughness: 0.6, sheen: 0.3, sheenRoughness: 0.5, sheenColor: new THREE.Color("#ffc8a8"), normalMap: nv("skin", 3), normalScale: new THREE.Vector2(0.15, 0.15) });
+    const leather = this.mat({ color: "#0e0e0f", roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.4, normalMap: nv("leather", 4), normalScale: new THREE.Vector2(0.3, 0.3) });
+    const chrome = this.mat({ color: "#b9bcc0", metalness: 0.9, roughness: 0.25 });
+    const shoeWhite = this.mat({ color: "#eeefec", roughness: 0.38, clearcoat: 0.4, clearcoatRoughness: 0.35, normalMap: nv("leather", 2), normalScale: new THREE.Vector2(0.25, 0.25) });
+    const midsole = this.mat({ color: "#c9ccce", roughness: 0.7 });
+    const glove = this.mat({ color: "#f4f3ee", roughness: 0.5, sheen: 0.3, sheenColor: new THREE.Color("#ffffff"), normalMap: nv("leather", 2), normalScale: new THREE.Vector2(0.25, 0.25) });
+    const capMat = this.mat({ color: "#f3f3f0", roughness: 0.82, sheen: 0.5, sheenColor: new THREE.Color("#ffffff"), normalMap: nv("cap", 6), normalScale: new THREE.Vector2(0.35, 0.35) });
+    const seamMat = this.mat({ color: "#d6d6d2", roughness: 0.9 });
+    const frame = this.mat({ color: "#0b0b0c", roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 });
+    const lens = this.mat({ color: "#060608", roughness: 0.04, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.02, side: THREE.DoubleSide });
+    const dark = this.mat({ color: "#2a2a2c", roughness: 0.7 });
+    const lace = this.mat({ color: "#e2e3e0", roughness: 0.8 });
+    // ---- skeleton (bind pose = REST) ----
+    const rest = boneFrames(REST);
+    const inv: THREE.Matrix4[] = [];
+    for (let i = 0; i < BONE_NAMES.length; i++) {
+      const bn = new THREE.Bone(); bn.name = "bone-" + BONE_NAMES[i]; this.add(bn); this.bones.push(bn);
+      const f = rest[i]!; bn.position.copy(f.p); bn.quaternion.copy(f.q);
+      inv.push(new THREE.Matrix4().compose(f.p, f.q, new THREE.Vector3(1, 1, 1)).invert());
+    }
+    this.skeleton = new THREE.Skeleton(this.bones, inv);
+    const skinMesh = (g: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], name: string) => {
+      const me = new THREE.SkinnedMesh(this.geo(g), m); me.name = name; me.castShadow = true; me.receiveShadow = false; me.frustumCulled = false;
+      this.add(me); me.bind(this.skeleton, new THREE.Matrix4()); this.skinned.push(me); this.parts[name] = me; return me;
+    };
+    const body = buildBodyGeometries();
+    skinMesh(body.torso, [grey, navy, skin], "torso");
+    skinMesh(body.belt, leather, "belt");
+    skinMesh(body.collar, navy, "collar");
+    body.legs.forEach((g, i) => skinMesh(g, grey, "leg" + "LR"[i]));
+    body.arms.forEach((g, i) => skinMesh(g, skin, "arm" + "LR"[i]));
+    body.sleeves.forEach((g, i) => skinMesh(g, navy, "sleeve" + "LR"[i]));
+    // rigid trims riding the chest / hips frames: placket + buttons, buckle + belt loops
+    const chest = this.group("chest");
+    const plack = this.mesh(new THREE.BoxGeometry(0.028, 0.12, 0.006), navy, "placket", chest); plack.position.set(0, 0.405, 0.1); plack.rotation.x = -0.34;
+    for (let i = 0; i < 3; i++) { const bt = this.mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.003, 12), this.mat({ color: "#e9e9e4", roughness: 0.4 }), "button" + i, chest); bt.rotation.x = Math.PI / 2 - 0.34; bt.position.set(0, 0.445 - i * 0.04, 0.104 + i * 0.0135); }
+    const hips = this.group("hips");
+    const buckle = this.mesh(new THREE.BoxGeometry(0.042, 0.032, 0.007), chrome, "buckle", hips); buckle.position.set(0, 0.0, 0.098);
+    const pin = this.mesh(new THREE.BoxGeometry(0.03, 0.02, 0.004), leather, "buckleInner", hips); pin.position.set(0, 0.0, 0.1);
+    for (const lx of [-0.12, -0.06, 0.06, 0.12]) { const lp = this.mesh(new THREE.BoxGeometry(0.01, 0.042, 0.004), grey, "loop" + lx, hips); lp.position.set(lx, 0.0, Math.sqrt(Math.max(0, 1 - (lx / 0.16) ** 2)) * 0.096); lp.rotation.y = Math.atan2(lx, 0.12) * 0.8; }
+    // hands: fitted white glove with dark tab (lead), bare trail hand, both wrapped on the grip
+    for (const lead of [true, false]) {
+      const g = this.group(lead ? "handL" : "handR");
+      const hg = buildHandGeometry(lead);
+      this.mesh(hg.hand, lead ? glove : skin, lead ? "glove" : "handSkin", g);
+      this.mesh(hg.cuff, lead ? glove : skin, lead ? "gloveCuff" : "wrist", g);
+      if (hg.tab) this.mesh(hg.tab, dark, "gloveTab", g);
+    }
+    // shoes
+    const sg = buildShoeGeometries();
     for (const s of ["L", "R"]) {
-      this.mesh(cyl(0.088, 0.064), grey, "thigh" + s);
-      this.mesh(cyl(0.064, 0.056), grey, "shin" + s);
-      this.mesh(ball(0.066), grey, "knee" + s);
-      this.mesh(ball(0.057), navy, "shoulder" + s);
-      this.mesh(cyl(0.058, 0.056), navy, "sleeve" + s);
-      this.mesh(cyl(0.046, 0.04), skin, "upper" + s);
-      this.mesh(ball(0.041), skin, "elbow" + s);
-      this.mesh(cyl(0.039, 0.03), skin, "fore" + s);
-      // shoe: white upper on a light sole
-      const shoe = new THREE.Group(); shoe.name = "shoe" + s; this.add(shoe); this.parts["shoe" + s] = shoe;
-      const up = this.mesh(this.geo(new THREE.CapsuleGeometry(0.047, 0.17, 6, 14)), white, "shoeUpper" + s, shoe);
-      up.rotation.x = Math.PI / 2; up.scale.set(1.08, 1, 0.82); up.position.set(0, 0.045, 0.125);
-      const so = this.mesh(this.geo(new THREE.BoxGeometry(0.098, 0.018, 0.285)), sole, "sole" + s, shoe);
-      so.position.set(0, 0.009, 0.125);
-      const lace = this.mesh(this.geo(new THREE.BoxGeometry(0.04, 0.012, 0.09)), this.mat({ color: "#e4e4e0", roughness: 0.7 }), "laces" + s, shoe);
-      lace.position.set(0, 0.086, 0.17); lace.rotation.x = 0.28;
+      const g = this.group("shoe" + s);
+      this.mesh(sg.upper.clone(), shoeWhite, "shoeUpper" + s, g);
+      this.mesh(sg.midsole.clone(), midsole, "sole" + s, g);
+      this.mesh(sg.collar.clone(), shoeWhite, "shoeCollar" + s, g);
+      for (let k = 0; k < 5; k++) { const l = this.mesh(new THREE.BoxGeometry(0.034 - k * 0.002, 0.003, 0.006), lace, "lace" + s + k, g); l.position.set(0, 0.105 - k * 0.0065, 0.085 + k * 0.022); l.rotation.x = 0.32; }
+      const stripe = this.mesh(new THREE.BoxGeometry(0.002, 0.014, 0.12), midsole, "stripe" + s, g); stripe.position.set(0.042, 0.05, 0.1);
+      const stripe2 = this.mesh(new THREE.BoxGeometry(0.002, 0.014, 0.12), midsole, "stripe2" + s, g); stripe2.position.set(-0.042, 0.05, 0.1);
     }
-    // hands: white glove on the lead (left) hand with a dark tab, bare trail hand
-    const handG = this.geo(new THREE.SphereGeometry(0.045, 16, 12));
-    const hl = new THREE.Group(); hl.name = "handL"; this.add(hl); this.parts.handL = hl;
-    const gl = this.mesh(handG, glove, "glove", hl); gl.scale.set(0.95, 1.25, 0.85);
-    const tab = this.mesh(this.geo(new THREE.BoxGeometry(0.03, 0.022, 0.012)), black, "gloveTab", hl); tab.position.set(0.0, 0.03, -0.038);
-    const hr = new THREE.Group(); hr.name = "handR"; this.add(hr); this.parts.handR = hr;
-    const sk = this.mesh(handG, skin, "handSkin", hr); sk.scale.set(0.92, 1.2, 0.85);
-    // neck + head
-    this.mesh(cyl(0.052, 0.058), skin, "neck");
-    const head = new THREE.Group(); head.name = "head"; this.add(head); this.parts.head = head;
-    const skull = this.mesh(this.geo(new THREE.SphereGeometry(0.1, 28, 20)), skin, "skull", head); skull.scale.set(0.9, 1.08, 1.0);
-    const bd = this.mesh(this.geo(new THREE.SphereGeometry(0.103, 28, 16, Math.PI * 0.5 - 1.35, 2.7, Math.PI * 0.6, Math.PI * 0.33)), beard, "beard", head);
-    bd.scale.set(0.92, 1.08, 1.04);
-    const mus = this.mesh(this.geo(new THREE.BoxGeometry(0.05, 0.011, 0.012)), beard, "mustache", head); mus.position.set(0, -0.032, 0.098);
-    const hr2 = this.mesh(this.geo(new THREE.SphereGeometry(0.103, 24, 12, 0, Math.PI * 2, Math.PI * 0.3, Math.PI * 0.28)), hair, "hair", head); hr2.scale.set(0.9, 1.08, 0.98); hr2.position.z = -0.004;
-    const nose = this.mesh(this.geo(new THREE.ConeGeometry(0.016, 0.038, 10)), skin, "nose", head); nose.rotation.x = Math.PI / 2 + 0.5; nose.position.set(0, 0.0, 0.103);
-    for (const sx of [-1, 1]) { const e = this.mesh(this.geo(new THREE.SphereGeometry(0.022, 10, 8)), skin, "ear" + sx, head); e.scale.set(0.5, 1, 0.8); e.position.set(sx * 0.091, 0.005, -0.005); }
-    // wayfarers
-    const glasses = new THREE.Group(); glasses.name = "sunglasses"; head.add(glasses); this.parts.glasses = glasses;
-    for (const sx of [-1, 1]) {
-      const l = this.mesh(this.geo(new THREE.BoxGeometry(0.042, 0.028, 0.008)), lens, "lens" + sx, glasses); l.position.set(sx * 0.031, 0.02, 0.097); l.rotation.y = sx * 0.12;
-      const fr = this.mesh(this.geo(new THREE.BoxGeometry(0.05, 0.009, 0.011)), black, "frameTop" + sx, glasses); fr.position.set(sx * 0.031, 0.036, 0.098); fr.rotation.y = sx * 0.12;
-      const arm = this.mesh(this.geo(new THREE.BoxGeometry(0.006, 0.008, 0.1)), black, "temple" + sx, glasses); arm.position.set(sx * 0.086, 0.03, 0.045);
-    }
-    const br = this.mesh(this.geo(new THREE.BoxGeometry(0.016, 0.006, 0.008)), black, "bridge", glasses); br.position.set(0, 0.027, 0.101);
-    // white curved-brim cap
-    const cap = this.mesh(this.geo(new THREE.SphereGeometry(0.106, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.5)), capMat, "cap", head);
-    cap.scale.set(0.95, 0.88, 1.03); cap.position.set(0, 0.038, -0.003);
-    const band = this.mesh(this.geo(new THREE.CylinderGeometry(0.101, 0.101, 0.022, 32, 1, true)), capMat, "capBand", head);
-    band.scale.set(0.95, 1, 1.03); band.position.set(0, 0.04, -0.003);
-    const brimG = this.geo(new THREE.CircleGeometry(0.1, 32, 0, Math.PI));
-    { const p = brimG.attributes.position!; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setZ(i, x * x * 2.4 + y * y * 0.3); } brimG.computeVertexNormals(); }
-    const brim = this.mesh(brimG, capMat, "brim", head);
-    (brim.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-    brim.rotation.x = Math.PI / 2 + 0.12; brim.scale.set(0.92, 0.78, 1); brim.position.set(0, 0.045, 0.062);
-    const btn = this.mesh(this.geo(new THREE.SphereGeometry(0.009, 8, 6)), capMat, "capButton", head); btn.position.set(0, 0.13, -0.003);
+    sg.upper.dispose(); sg.midsole.dispose(); sg.collar.dispose();
+    // head: sculpted skull + beard + hair, ears, cap, Wayfarers
+    const head = this.group("head");
+    const hgeo = buildHeadGeometries();
+    const headSkin = this.mat({ color: "#ffffff", vertexColors: true, roughness: 0.62, sheen: 0.3, sheenRoughness: 0.5, sheenColor: new THREE.Color("#ffc8a8"), normalMap: nv("skin", 4), normalScale: new THREE.Vector2(0.35, 0.35) });
+    this.mesh(hgeo.head, headSkin, "skull", head);
+    for (const sx of [-1, 1]) { const e = this.mesh(new THREE.SphereGeometry(0.02, 14, 10), skin, "ear" + sx, head); e.scale.set(0.45, 1.25, 0.85); e.position.set(sx * 0.087, 0.004, -0.008); e.rotation.y = sx * 0.3; }
+    const mouth = this.mesh(new THREE.BoxGeometry(0.03, 0.002, 0.004), this.mat({ color: "#7a4a3c", roughness: 0.7 }), "mouth", head); mouth.position.set(0, -0.051, 0.099);
+    const cap = buildCapGeometries();
+    this.mesh(cap.crown, capMat, "cap", head); this.mesh(cap.seams, seamMat, "capSeams", head); this.mesh(cap.visor, capMat, "brim", head); this.mesh(cap.button, capMat, "capButton", head);
+    const gl = buildGlassesGeometries();
+    this.mesh(gl.frame, frame, "sunglasses", head); this.mesh(gl.lenses, lens, "lenses", head);
     // clubs
     for (const c of ["driver", "wood", "iron", "wedge", "putter"] as ClubCat[]) this.clubs.set(c, this.buildClub(c));
   }
@@ -532,23 +508,17 @@ export class Tanner extends THREE.Group {
   applyPose(pose: Pose): void {
     const j = solvePose(pose, this.cat, this.ground);
     this.joints = j;
+    const fr = boneFrames(j);
+    for (let i = 0; i < this.bones.length; i++) { const bn = this.bones[i]!, f = fr[i]!; bn.position.copy(f.p); bn.quaternion.copy(f.q); }
     const p = this.parts;
     p.chest!.position.copy(j.spine); p.chest!.quaternion.copy(j.chestQ);
-    p.hips!.position.copy(j.spine); p.hips!.quaternion.copy(j.pelvisQ);
+    p.hips!.position.copy(j.spine).add(V(0, -0.0, 0)); p.hips!.quaternion.copy(j.pelvisQ);
+    p.hips!.position.copy(j.pelvis).add(V(0, 0.0695, 0).applyQuaternion(j.pelvisQ));
     for (const s of ["L", "R"] as const) {
       const L = s === "L";
-      const hip = L ? j.hipL : j.hipR, knee = L ? j.kneeL : j.kneeR, ank = L ? j.ankL : j.ankR;
-      seg(p["thigh" + s]!, hip, knee); seg(p["shin" + s]!, knee, ank); p["knee" + s]!.position.copy(knee);
-      const sh = L ? j.shL : j.shR, el = L ? j.elL : j.elR, hd = L ? j.hL : j.hR;
-      p["shoulder" + s]!.position.copy(sh);
-      seg(p["upper" + s]!, sh, el);
-      seg(p["sleeve" + s]!, sh, sh.clone().lerp(el, 0.52));
-      p["elbow" + s]!.position.copy(el);
-      seg(p["fore" + s]!, el, hd);
       const shoe = p["shoe" + s]!; shoe.position.copy(L ? j.heelL : j.heelR); shoe.quaternion.copy(L ? j.footQL : j.footQR);
-      const hand = p["hand" + s]!; hand.position.copy(hd); hand.quaternion.copy(j.clubQ);
+      const hand = p["hand" + s]!; hand.position.copy(L ? j.hL : j.hR); hand.quaternion.copy(j.clubQ);
     }
-    seg(p.neck!, j.neck, j.head.clone().lerp(j.neck, 0.35));
     p.head!.position.copy(j.head).add(V(0, 0.075, 0.02).applyQuaternion(j.headQ)); p.head!.quaternion.copy(j.headQ);
     const club = this.clubs.get(this.cat)!;
     // club origin = lead-hand grip point (the grip runs ~4 cm above it)
@@ -558,7 +528,8 @@ export class Tanner extends THREE.Group {
   clubHeadWorld(): THREE.Vector3 { return this.joints.clubHead.clone().applyMatrix4(this.matrixWorld); }
   dispose(): void {
     this.removeFromParent();
-    for (const g of this.geos) g.dispose();
+    for (const g of new Set(this.geos)) g.dispose();
+    this.skeleton?.dispose();
     for (const m of this.mats) m.dispose();
     for (const t of this.texs) t.dispose();
     this.geos = []; this.mats = []; this.texs = [];

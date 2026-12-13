@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import * as THREE from "three";
+import { REST, BONE_NAMES, boneFrames } from "../src/tanner-body";
 import { FULL_KEYS, PUTT_KEYS, STANCES, SwingAnim, TEMPO, Tanner, backswingPose, calibrate, clubCategory, solvePose, thirdPersonCam, lerpPose, type ClubCat, type FullKey } from "../src/tanner";
 
 const CATS: ClubCat[] = ["driver", "wood", "iron", "wedge", "putter"];
@@ -180,6 +181,74 @@ describe("rig + camera", () => {
     expect(head.x).toBeLessThan(b.x);       // Tanner left of the ball
     expect(head.x).toBeGreaterThan(-0.95);  // still on screen
     expect(Math.abs(b.x)).toBeLessThan(0.45); expect(b.y).toBeGreaterThan(-0.95); expect(b.y).toBeLessThan(0);
+    t.dispose();
+  });
+});
+
+describe("realistic skinned body", () => {
+  const skinnedAt = (t: Tanner, m: THREE.SkinnedMesh, i: number) => { const v = new THREE.Vector3().fromBufferAttribute(m.geometry.attributes.position as THREE.BufferAttribute, i); m.applyBoneTransform(i, v); return v; };
+  it("is one skeleton of SkinnedMeshes with valid, normalised multi-bone weights", () => {
+    const t = new Tanner();
+    expect(t.bones.length).toBe(BONE_NAMES.length);
+    expect(t.skinned.length).toBeGreaterThanOrEqual(8);
+    let multi = 0;
+    for (const m of t.skinned) {
+      expect(m.isSkinnedMesh).toBe(true); expect(m.castShadow).toBe(true); expect(m.skeleton).toBe(t.skeleton);
+      const si = m.geometry.attributes.skinIndex!, sw = m.geometry.attributes.skinWeight!;
+      for (let i = 0; i < sw.count; i++) {
+        const s = sw.getX(i) + sw.getY(i) + sw.getZ(i) + sw.getW(i);
+        expect(Math.abs(s - 1)).toBeLessThan(1e-4);
+        for (const k of [si.getX(i), si.getY(i), si.getZ(i), si.getW(i)]) expect(k).toBeLessThan(BONE_NAMES.length);
+        if (sw.getY(i) > 0.05) multi++;
+      }
+    }
+    expect(multi).toBeGreaterThan(500); // smooth blends at spine, shoulders, elbows, hips and knees
+    t.dispose();
+  });
+  it("no segmented primitive limbs remain", () => {
+    const t = new Tanner();
+    const names: string[] = []; t.traverse((o) => names.push(o.name));
+    for (const old of ["thighL", "shinL", "kneeL", "upperL", "elbowL", "foreL", "polo", "pants"]) expect(names).not.toContain(old);
+    for (const m of ["torso", "legL", "legR", "armL", "armR", "sleeveL", "sleeveR", "belt", "collar", "skull", "cap", "brim", "sunglasses", "glove"]) expect(names).toContain(m);
+    t.dispose();
+  });
+  it("bind pose is exact: rest bones reproduce the modelled mesh", () => {
+    const t = new Tanner();
+    t.applyPose(FULL_KEYS.address);
+    const frames = (t as unknown as { bones: THREE.Bone[] }).bones;
+    // put bones back to rest
+    
+    boneFrames(REST).forEach((f, i) => { frames[i]!.position.copy(f.p); frames[i]!.quaternion.copy(f.q); });
+    t.updateMatrixWorld(true);
+    const m = t.skinned[0]!;
+    for (let i = 0; i < m.geometry.attributes.position!.count; i += 97) {
+      const v0 = new THREE.Vector3().fromBufferAttribute(m.geometry.attributes.position as THREE.BufferAttribute, i);
+      expect(skinnedAt(t, m, i).distanceTo(v0)).toBeLessThan(1e-4);
+    }
+    t.dispose();
+  });
+  it.each(["address", "top", "impact", "finish"] as FullKey[])("%s: skin follows the joints (hems at the ankles, wrists into the hands, no flyaway vertices)", (k) => {
+    const t = new Tanner(); t.applyPose(FULL_KEYS[k]); t.updateMatrixWorld(true);
+    const j = t.joints;
+    const byName = (n: string) => t.skinned.find((m) => m.name === n)!;
+    for (const [leg, ank] of [["legL", j.ankL], ["legR", j.ankR]] as const) {
+      const m = byName(leg), n = m.geometry.attributes.position!.count;
+      const c = new THREE.Vector3(); for (let i = n - 74; i < n - 37; i++) c.add(skinnedAt(t, m, i)); c.multiplyScalar(1 / 37);
+      expect(c.distanceTo(ank)).toBeLessThan(0.06);
+    }
+    for (const [arm, hand] of [["armL", j.hL], ["armR", j.hR]] as const) {
+      const m = byName(arm), n = m.geometry.attributes.position!.count;
+      const c = new THREE.Vector3(); for (let i = n - 29; i < n; i++) c.add(skinnedAt(t, m, i)); c.multiplyScalar(1 / 29);
+      expect(c.distanceTo(hand)).toBeLessThan(0.03);
+    }
+    for (const m of t.skinned) for (let i = 0; i < m.geometry.attributes.position!.count; i += 13) expect(skinnedAt(t, m, i).distanceTo(j.pelvis)).toBeLessThan(1.25);
+    t.dispose();
+  });
+  it("shoes sit on the turf (no floating feet) at address", () => {
+    const t = new Tanner(); t.applyPose(FULL_KEYS.address); t.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    t.traverse((o) => { if (o.name === "soleL" || o.name === "soleR") box.expandByObject(o); });
+    expect(Math.abs(box.min.y)).toBeLessThan(0.01);
     t.dispose();
   });
 });
