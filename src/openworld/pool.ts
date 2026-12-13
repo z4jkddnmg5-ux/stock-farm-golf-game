@@ -325,10 +325,13 @@ export function buildPoolClub(L: PoolLayout, d: WorldData, ground: (e: number, n
   const bw = new THREE.Mesh(new THREE.BoxGeometry(P.w, eave, 0.3), wallM); bw.position.set(0, eave / 2, fz - pd + 1.2); bw.receiveShadow = true; pv.add(bw);
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(P.w, pd), boardMat("#7a5838", "#5a3e26", false)); ceil.rotation.x = Math.PI / 2; ceil.position.set(0, eave - 0.02, fz - pd / 2); pv.add(ceil);
   // stacked river-stone fireplace + chimney rising through the roof
-  const ch = new THREE.Mesh(new THREE.BoxGeometry(2.0, eave + rise + 2.4, 1.3), stone); ch.position.set(-P.w / 2 + 2.6, (eave + rise + 2.4) / 2, fz - pd + 1.9); ch.castShadow = true; pv.add(ch);
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.18, 1.6), std({ color: "#3a3b3c", roughness: 0.5, metalness: 0.5 })); cap.position.set(ch.position.x, eave + rise + 2.5, ch.position.z); pv.add(cap);
-  const hearth = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.8), std({ color: "#120a05", emissive: "#ff7a2a", emissiveIntensity: 1.6 })); hearth.position.set(ch.position.x, 0.75, ch.position.z + 0.66); pv.add(hearth);
-  col.addRect({ c: [P.c[0] + ch.position.x, P.c[1] - ch.position.z], ang: 0, hl: 1.0, hw: 0.7 }, "fireplace");
+  const chStone = (stone as THREE.MeshStandardMaterial).clone(); (chStone as THREE.MeshStandardMaterial).color.multiplyScalar(0.62);
+  const chH = eave + rise + 3.4;
+  const ch = new THREE.Mesh(new THREE.BoxGeometry(2.7, chH, 1.8), chStone); ch.position.set(-P.w / 2 + 2.6, chH / 2, fz - pd + 2.1); ch.castShadow = true; ch.receiveShadow = true; pv.add(ch);
+  const flue = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.6, 1.3), chStone); flue.position.set(ch.position.x, chH + 0.8, ch.position.z); flue.castShadow = true; pv.add(flue);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.2, 1.7), std({ color: "#3a3b3c", roughness: 0.5, metalness: 0.5 })); cap.position.set(ch.position.x, chH + 1.7, ch.position.z); cap.castShadow = true; pv.add(cap);
+  const hearth = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.8), std({ color: "#120a05", emissive: "#ff7a2a", emissiveIntensity: 1.6 })); hearth.position.set(ch.position.x, 0.75, ch.position.z + 0.92); pv.add(hearth);
+  col.addRect({ c: [P.c[0] + ch.position.x, P.c[1] - ch.position.z], ang: 0, hl: 1.35, hw: 0.9 }, "fireplace");
   // long charcoal shed roofs along the rest of the clubhouse south wall
   for (const [a, b] of [[L.deck[0]![0], P.c[0] - P.w / 2 - 0.6], [P.c[0] + P.w / 2 + 0.6, L.bar.e0]] as const) {
     if (b - a < 1) continue;

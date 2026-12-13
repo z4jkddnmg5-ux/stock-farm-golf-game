@@ -167,7 +167,14 @@ export class OwScene {
     }
     const bp = this.bridgeY(e, n);
     if (bp !== null) return bp;
-    return this.terrain.heightAt(e, n);
+    return this.terrain.heightAt(e, n) + this.surfaceLift(e, n);
+  }
+  /** the draped road ribbon (+0.24 m) and parking-lot skin (+0.1 m) sit above the DEM: tyres and boots ride on top of them */
+  private surfaceLift(e: number, n: number): number {
+    const rn = this.road.near(e, n, 12);
+    if (rn) { const k = (this.road.widthAt(rn.along) / 2 + 0.2 - rn.dist) / 0.7; if (k > 0) return 0.24 * Math.min(1, k) + 0.02; }
+    if (pointInPoly(this.data.parking.poly, e, n)) return 0.1 + 0.02;
+    return 0;
   }
   private bridgeY(e: number, n: number): number | null {
     const be = this.data.road.bridge.EN;

@@ -54,6 +54,7 @@ export class OpenWorld {
   private mini!: HTMLCanvasElement;
   private mapImg: HTMLCanvasElement | null = null;
   private toastT = 0;
+  private fpRoom: "hall" | "bar" | null = null;
   lastHole = 0;
   // range
   private range: { club: ClubId; ball: THREE.Mesh; origin: EN; y: number; bearing: number; phase: number; power: number; shot: RangeShot | null; ft: number; targets: RangeTarget[]; marker: THREE.Mesh; trail: THREE.Line } | null = null;
@@ -591,6 +592,7 @@ export class OpenWorld {
       if (this.car) this.hopOut(true);
       this.ctl = "foot";
       this.toast("Stock Farm Clubhouse", "Log entry hall · the bar is through the archway");
+      this.fpRoom = null;
     };
     this.fade(go, direct);
   }
@@ -640,7 +642,12 @@ export class OpenWorld {
     it.update(dt, this.t);
     const z = it.zone(this.fp.x, this.fp.z), b = $("ow-prompt");
     if (z) { b.classList.remove("hide"); $("ow-prompt-label").textContent = z === "exit" ? "Exit to the Parking Lot" : "Order a Drink"; } else b.classList.add("hide");
-    $("ow-loc").textContent = this.fp.z > -10 ? "Clubhouse · Entry Hall" : "Clubhouse · The Bar";
+    const room = this.fp.z > -10 ? "hall" : "bar";
+    $("ow-loc").textContent = room === "hall" ? "Clubhouse · Entry Hall" : "Clubhouse · The Bar";
+    if (room !== this.fpRoom) { // announce the room you just walked into (the entry toast would otherwise linger over the bar)
+      if (this.fpRoom) this.toast(room === "bar" ? "Clubhouse · The Bar" : "Clubhouse · Entry Hall", room === "bar" ? "Copper bar, river stone and the best pour in the Bitterroot" : "Log entry hall · the bar is through the archway");
+      this.fpRoom = room;
+    }
     $("ow-speed").textContent = "On foot";
     this.drawMini();
   }
