@@ -5,6 +5,10 @@ import type { Course, EnGrid, V3 } from "./course";
 import { SURFACES } from "./course";
 import { ATMOS_GLSL, SUN_DIR, installAtmosphere } from "./atmosphere";
 import { buildVegetation, vegMaterial, type VegChunk } from "./vegetation";
+import { buildTurf, type TurfField } from "./grass-blades";
+import { findBunkerBoxes, inBox, type BunkerBox } from "./bunkers";
+import { renderQuality, type RenderQuality } from "./render-quality";
+import { PostFX } from "./post";
 
 installAtmosphere(); // low golden-hour sun over your right shoulder; aerial perspective on every fogged material
 const SKY_HORIZON = new THREE.Color("#e9d2b8");
@@ -83,13 +87,20 @@ export class World {
     return t;
   }
   private contact!: THREE.Mesh;
+  readonly quality: RenderQuality;
+  private post: PostFX;
+  private turf: TurfField | null = null;
+  private bunkerBoxes: BunkerBox[] = [];
+  turfCounts: number[] = [];
 
   constructor(canvas: HTMLCanvasElement, course: Course) {
     this.course = course;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.VSMShadowMap; // soft penumbrae for flagstick / ball / terrain shadows
+    this.quality = renderQuality(window.innerWidth, window.innerHeight);
+    // razor-sharp grounded sun shadows: PCF (vogel-disk soft edge) on a tight frustum around the golfer + ball
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.05, 80000);
@@ -100,14 +111,14 @@ export class World {
     this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight(new THREE.Color("#ffeed4"), 3.8);
     this.sun.castShadow = true;
-    const sm = Math.min(window.innerWidth, window.innerHeight) < 600 ? 1024 : 2048;
+    const q = this.quality, sm = q.shadowSize;
     this.sun.shadow.mapSize.set(sm, sm);
     const sc = this.sun.shadow.camera;
-    sc.left = -60; sc.right = 60; sc.top = 60; sc.bottom = -60; sc.near = 10; sc.far = 900;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.04;
-    this.sun.shadow.radius = 3;
-    this.sun.shadow.blurSamples = 12;
+    sc.left = -q.shadowHalf; sc.right = q.shadowHalf; sc.top = q.shadowHalf; sc.bottom = -q.shadowHalf; sc.near = 300; sc.far = 520;
+    // tuned so shoes, ball, tee markers and the flagstick meet their shadows with no peter-panning gap
+    this.sun.shadow.bias = q.shadowBias;
+    this.sun.shadow.normalBias = q.shadowNormalBias;
+    this.sun.shadow.radius = q.shadowRadius;
     this.scene.add(this.sun, this.sun.target);
 
     this.buildSky();
@@ -167,7 +178,10 @@ export class World {
     const pm = new THREE.PMREMGenerator(this.renderer);
     const skyScene = new THREE.Scene(); skyScene.add((this as unknown as { sky: THREE.Mesh }).sky.clone());
     this.scene.environment = pm.fromScene(skyScene, 0, 1, 100000).texture;
-    this.scene.environmentIntensity = 0.35;
+    this.scene.environmentIntensity = 0.42; // sky-bounced IBL: cool fill in shadow, glossy reflections on clubs / flagstick / water / dew
+    pm.dispose();
+    this.post = new PostFX(this.renderer, this.scene, this.camera, this.quality);
+    this.post.setSize(Math.max(1, canvas.clientWidth || window.innerWidth), Math.max(1, canvas.clientHeight || window.innerHeight));
     this.ready = this.loadHole(course);
   }
 
@@ -178,12 +192,16 @@ export class World {
     this.loads = [];
     this.flag = new THREE.Group();
     this.flagPull = this.flagPullTarget = 0;
+    const s0 = course.data.surface;
+    this.bunkerBoxes = findBunkerBoxes(s0, course.classes, 4.5);
     this.buildTerrain();
     this.buildGreenPatch();
+    this.buildBunkerPatches();
     this.buildMid();
     this.buildBackdrop();
     this.buildTrees();
     this.buildVeg();
+    this.buildTurfBlades();
     this.buildTeeMarkers();
     const cupFlag = this.buildFlag();
     this.cloth = cupFlag.cloth; this.clothBase = cupFlag.base;
@@ -214,6 +232,7 @@ export class World {
     this.maskTex?.dispose(); this.maskTex = null;
     this.gSdfTex?.dispose(); this.gSdfTex = null;
     this.vegChunks = [];
+    this.turf = null;
     for (const p of this.particles) { this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); }
     this.particles = [];
   }
@@ -321,6 +340,12 @@ export class World {
     const grain = this.grainTex;
     const mask = this.maskTex;
     const gsdf = this.gSdfTex, gbox = this.gBox;
+    const cT = this.course;
+    const tees = [0, 1, 2].map((i) => {
+      const t = cT.data.tees[Math.min(i, cT.data.tees.length - 1)]!;
+      const dx = cT.pin.x - t.u, dz = cT.pin.z + t.v, l = Math.hypot(dx, dz) || 1;
+      return new THREE.Vector4(t.u, -t.v, dx / l, dz / l);
+    });
     const texel = mask ? new THREE.Vector2(1 / (mask.image as { width: number }).width, 1 / (mask.image as { height: number }).height) : new THREE.Vector2(1, 1);
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uGrain = { value: grain };
@@ -331,9 +356,10 @@ export class World {
       sh.uniforms.uGSdf = { value: gsdf };
       sh.uniforms.uGBox = { value: gbox };
       sh.uniforms.uSun3 = { value: SUN_DIR.clone() };
+      sh.uniforms.uTees = { value: tees };
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW; varying vec3 vGN;")
         .replace("#include <project_vertex>", "#include <project_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz; vGN = normalize(mat3(modelMatrix) * objectNormal);");
-      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;\nvarying vec3 vGN;\nuniform sampler2D uGSdf;\nuniform vec4 uGBox;\nuniform vec3 uSun3;\nuniform sampler2D uGrain;\nuniform float uGrainK;\nuniform sampler2D uMask;\nuniform vec2 uMaskTexel;\nuniform vec2 uSunXZ;")
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;\nvarying vec3 vGN;\nuniform sampler2D uGSdf;\nuniform vec4 uGBox;\nuniform vec3 uSun3;\nuniform sampler2D uGrain;\nuniform float uGrainK;\nuniform sampler2D uMask;\nuniform vec2 uMaskTexel;\nuniform vec2 uSunXZ;\nuniform vec4 uTees[3];")
         .replace("#include <map_fragment>", [
           "#include <map_fragment>",
           "float gDist = length(vGW - cameraPosition);",
@@ -404,8 +430,86 @@ export class World {
           "col *= 1.0 + inner * edge * face * 0.45;",
           "float lip = smoothstep(0.06, 0.3, sand) * (1.0 - smoothstep(0.3, 0.55, sand));",
           "col *= 1.0 - lip * 0.42;",
+          // ---- raked Montana quartz sand: contour-ish rake grooves, damp compacted edge under the turf lip, soil crumbs
+          "float rkA = 0.6 + sin(vGW.x * 0.05) * 0.5 + sin(vGW.z * 0.043 + 1.3) * 0.5;",
+          "vec2 rkD = vec2(cos(rkA), sin(rkA));",
+          "float rkPh = dot(vGW.xz, rkD) * 26.0 + sin(vGW.x * 0.7) * 1.3 + sin(vGW.z * 0.53 + 1.7) * 1.1 + sin((vGW.x + vGW.z) * 0.31) * 1.6;",
+          "float rkF = (1.0 - smoothstep(0.4, 1.2, fwidth(rkPh))) * inner;",
+          "float rk = sin(rkPh);",
+          "float moist = inner * (1.0 - smoothstep(0.5, 0.92, sand));",
+          "vec3 dry = vec3(0.35, 0.28, 0.17) * (0.92 + speck * 0.16);",
+          "vec3 sandAlb = mix(dry, dry * vec3(0.68, 0.64, 0.58), moist);",
+          "col = mix(col, sandAlb * (1.0 - rkF * (rk * 0.5 + 0.5) * 0.045), inner * 0.94);",
+          "col *= 1.0 + inner * edge * face * 0.35;",
+          "float crumb = step(0.8, texture2D(uGrain, vGW.xz * 9.0).r) * smoothstep(0.35, 0.5, sand) * (1.0 - smoothstep(0.58, 0.72, sand));",
+          "col = mix(col, vec3(0.11, 0.085, 0.05), crumb * 0.65 * gNear);",
+          // ---- tee boxes: worn stance area, sand-seed-filled + bare divot scars, healed scars, crisp pad edge
+          "float teeK = 0.0; vec2 teeL = vec2(0.0); float teeId = 0.0;",
+          "for (int ti = 0; ti < 3; ti++) { vec4 T = uTees[ti]; vec2 dd = vGW.xz - T.xy; vec2 L = vec2(dot(dd, vec2(-T.w, T.z)), dot(dd, T.zw)); float kk = (1.0 - smoothstep(2.6, 3.6, abs(L.x))) * (1.0 - smoothstep(3.5, 6.0, abs(L.y))); if (kk > teeK) { teeK = kk; teeL = L; teeId = float(ti); } }",
+          "teeK *= smoothstep(0.5, 0.8, mown) * (1.0 - inner);",
+          "vec2 dvG = teeL / vec2(0.3, 0.42); vec2 dvC = floor(dvG); vec2 dvF = fract(dvG) - 0.5;",
+          "float dvH = fract(sin(dot(dvC + teeId * 17.0, vec2(41.3, 289.1))) * 43758.5);",
+          "float dvH2 = fract(dvH * 13.7);",
+          "vec2 dvO = (vec2(fract(dvH * 7.1), fract(dvH * 3.3)) - 0.5) * 0.35;",
+          "float dvR = length((dvF - dvO) * vec2(1.0, 2.3));",
+          "float isDiv = step(0.9, dvH) * (1.0 - smoothstep(0.15, 0.23, dvR)) * teeK * step(0.6, length(teeL));",
+          "float healed = step(0.72, dvH) * step(dvH, 0.87) * (1.0 - smoothstep(0.1, 0.24, dvR)) * teeK;",
+          "vec3 dvCol = mix(vec3(0.11, 0.08, 0.045), vec3(0.24, 0.2, 0.12), step(0.45, dvH2));",
+          "col = mix(col, dvCol * (0.85 + g3 * 0.3), isDiv * 0.9);",
+          "col *= mix(vec3(1.0), vec3(1.12, 1.08, 0.8), healed * 0.55);",
+          "col *= mix(vec3(1.0), vec3(1.05, 1.03, 0.9), teeK * (1.0 - smoothstep(0.5, 2.5, length(teeL * vec2(0.9, 0.5)))) * 0.7);",
+          // ---- crisp mower cut line along every fairway / tee edge
+          "float mEdge = smoothstep(0.22, 0.48, mown) * (1.0 - smoothstep(0.52, 0.78, mown));",
+          "col *= 1.0 - mEdge * 0.14 * gNear;",
+          // depth between the 3D blades: the soil / thatch under the turf reads a touch darker where blades stand on it
+          "col *= mix(1.0, 0.8, (1.0 - smoothstep(10.0, 17.0, gDist)) * (1.0 - isGreen) * (1.0 - inner));",
+          // the turf face hanging over every bunker: a darker soil / root band right at the lip
+          "col = mix(col, col * vec3(0.55, 0.5, 0.42), smoothstep(0.3, 0.45, sand) * (1.0 - smoothstep(0.45, 0.6, sand)) * 0.8);",
+          // ---- native ground: dark soil / thatch and olive cured-grass patches between the sage + fescue (no bare tan at 150+ yds)
+          "float soilN = texture2D(uGrain, vGW.xz * 0.043).r * 0.6 + texture2D(uGrain, vGW.xz * 0.17 + 0.3).r * 0.4;",
+          "float soilP = smoothstep(0.48, 0.68, soilN);",
+          "col = mix(col, col * vec3(0.72, 0.68, 0.62), wild * soilP * 0.55);",
+          "col = mix(col, col * vec3(0.9, 1.04, 0.8), wild * (1.0 - soilP) * 0.4);",
           // real cart paths: smoother, slightly brighter surface with a soft worn edge
           "diffuseColor.rgb = col;",
+        ].join("\n"))
+        .replace("#include <roughnessmap_fragment>", [
+          "#include <roughnessmap_fragment>",
+          // bentgrass with a faint dew sheen toward the sun; dry sand matte
+          "roughnessFactor = mix(roughnessFactor, 0.6, isGreen * clamp(1.0 - gDist / 120.0, 0.0, 1.0));",
+          "roughnessFactor = mix(roughnessFactor, 0.84, inner);",
+        ].join("\n"))
+        .replace("#include <normal_fragment_maps>", [
+          "#include <normal_fragment_maps>",
+          // multi-scale procedural micro-relief: turf thatch + blade grain, bentgrass micro-blades, raked sand grooves
+          "{",
+          " vec3 nW = normalize(vGN);",
+          " float fN = clamp(1.0 - gDist / 40.0, 0.0, 1.0);",
+          " float eN = 0.035;",
+          " float tA = texture2D(uGrain, vGW.xz * 3.1).r, tB = texture2D(uGrain, (vGW.xz + vec2(eN, 0.0)) * 3.1).r, tC = texture2D(uGrain, (vGW.xz + vec2(0.0, eN)) * 3.1).r;",
+          " vec2 gT = vec2(tB - tA, tC - tA) * (1.0 - inner) * mix(0.35, 0.25, isGreen);",
+          " float bA = texture2D(uGrain, vGW.xz * 11.0).r, bB = texture2D(uGrain, (vGW.xz + vec2(0.012, 0.0)) * 11.0).r, bC = texture2D(uGrain, (vGW.xz + vec2(0.0, 0.012)) * 11.0).r;",
+          " gT += vec2(bB - bA, bC - bA) * clamp(1.0 - gDist / 18.0, 0.0, 1.0) * mix(0.6, 0.7, inner);",
+          " gT += rkD * cos(rkPh) * 0.13 * rkF;",
+          " gT *= fN;",
+          " nW = normalize(nW - vec3(gT.x, 0.0, gT.y));",
+          " normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);",
+          "}",
+        ].join("\n"))
+        .replace("#include <emissivemap_fragment>", [
+          "#include <emissivemap_fragment>",
+          // quartz sand micro-sparkle + morning dew glints on the greens: view-dependent, so they twinkle as the camera moves
+          "{",
+          " vec3 vdS = normalize(cameraPosition - vGW);",
+          " vec3 hp = fract(vec3(mod(floor(vGW.xz * 160.0), 4096.0), floor(dot(vdS.xz, vec2(9.0, 7.0)))).xyx * 0.1031);",
+          " hp += dot(hp, hp.yzx + 33.33);",
+          " float shh = fract((hp.x + hp.y) * hp.z);",
+          " float pxS = clamp(1.0 - fwidth(vGW.x * 160.0) * 0.5, 0.0, 1.0) * step(length(fract(vGW.xz * 160.0) - 0.5), 0.32);",
+          " float hv = max(dot(normalize(vdS + uSun3), normalize(vGN)), 0.0);",
+          " float spark = step(0.988, shh) * inner * clamp(1.0 - gDist / 20.0, 0.0, 1.0) * (0.3 + hv) * pxS;",
+          " float dew = step(0.996, shh) * isGreen * clamp(1.0 - gDist / 18.0, 0.0, 1.0) * pow(hv, 3.0) * pxS;",
+          " totalEmissiveRadiance += vec3(1.0, 0.95, 0.85) * (spark * 0.8 + dew * 0.6);",
+          "}",
         ].join("\n"));
     };
   }
@@ -446,6 +550,7 @@ export class World {
       const k = j * nu + i;
       let h = c.heightAt(u, -v);
       if (u > gu0 && u < gu1 && v > gv0 && v < gv1) h -= 0.35; // hidden under the fine green patch
+      else if (this.bunkerBoxes.some((b) => inBox(b, u, v, 3))) h -= 0.3; // hidden under the fine sculpted bunker mesh
       pos[k * 3] = u; pos[k * 3 + 1] = h; pos[k * 3 + 2] = -v;
       uv[k * 2] = (u - s.u0) / (s.nu * s.step); uv[k * 2 + 1] = (v - s.v0) / (s.nv * s.step);
     }
@@ -498,6 +603,51 @@ export class World {
     this.hole.add(mesh);
   }
 
+  /** Fine 0.25 m sculpted bunker meshes over every real bunker (steep turf-lipped faces, recessed floors), on the green patch's
+   *  lattice so they meet it watertight; triangles the green patch already covers are skipped (no z-fighting). */
+  private buildBunkerPatches(): void {
+    const c = this.course, g = c.data.green, s = c.data.surface, st = 0.25;
+    const gu1 = g.u0 + (g.nu - 1) * g.step, gv1 = g.v0 + (g.nv - 1) * g.step;
+    const snap = (x: number, o: number) => o + Math.round((x - o) / st) * st;
+    for (const b of this.bunkerBoxes) {
+      const u0 = snap(b.u0, g.u0), v0 = snap(b.v0, g.v0);
+      const nu = Math.round((snap(b.u1, g.u0) - u0) / st) + 1, nv = Math.round((snap(b.v1, g.v0) - v0) / st) + 1;
+      if (nu < 2 || nv < 2 || nu * nv > 400000) continue;
+      const pos = new Float32Array(nu * nv * 3), uv = new Float32Array(nu * nv * 2);
+      for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+        const u = u0 + i * st, v = v0 + j * st, k = j * nu + i;
+        pos[k * 3] = u; pos[k * 3 + 1] = c.heightAt(u, -v); pos[k * 3 + 2] = -v;
+        uv[k * 2] = (u - s.u0) / (s.nu * s.step); uv[k * 2 + 1] = (v - s.v0) / (s.nv * s.step);
+      }
+      const idx: number[] = [];
+      for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nu - 1; i++) {
+        const cu = u0 + (i + 0.5) * st, cv = v0 + (j + 0.5) * st;
+        if (cu > g.u0 && cu < gu1 && cv > g.v0 && cv < gv1) continue; // the fine green patch owns this square
+        const a = j * nu + i, bb = a + 1, cc = a + nu, d = cc + 1;
+        idx.push(a, bb, cc, bb, d, cc);
+      }
+      if (!idx.length) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, this.terrainMat);
+      mesh.receiveShadow = true;
+      this.hole.add(mesh);
+    }
+  }
+
+  /** Real 3D instanced turf blades: tees, collar ring, bunker lips + the dynamic patch that follows the ball (src/grass-blades.ts). */
+  private buildTurfBlades(): void {
+    const s = this.course.data.surface;
+    const naip = this.terrainMat.map!;
+    this.turf = buildTurf(this.course, this.hole, { time: this.treeTime, wind: this.vegWind, naip, surf: new THREE.Vector4(s.u0, s.v0, s.nu * s.step, s.nv * s.step) }, this.quality.turfDensity, this.quality.patchCap, this.quality.patchDensity);
+    this.turfCounts = this.turf.counts;
+    const t = this.course.teePos("gold");
+    this.turf.focus(t.x, t.z);
+  }
+
   /** Mesh over a shared north-up E/N grid, placed into the current hole's game frame. */
   private gridMeshEN(gd: EnGrid, height: (x: number, z: number) => number): THREE.Mesh {
     const nu = gd.nu, nv = gd.nv, c = this.course;
@@ -542,7 +692,7 @@ export class World {
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vSW; varying vec3 vSN;")
         .replace("#include <project_vertex>", "#include <project_vertex>\nvSW = (modelMatrix * vec4(transformed, 1.0)).xyz; vSN = normalize(mat3(modelMatrix) * objectNormal);");
       sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vSW; varying vec3 vSN; uniform float uSnow;")
-        .replace("#include <map_fragment>", "#include <map_fragment>\nfloat sn = smoothstep(uSnow, uSnow + 380.0, vSW.y + sin(vSW.x * 0.004) * 90.0 + sin(vSW.z * 0.006) * 70.0) * smoothstep(0.45, 0.8, vSN.y);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.45, 1.48, 1.55), sn * 0.85);");
+        .replace("#include <map_fragment>", "#include <map_fragment>\nfloat sn = smoothstep(uSnow, uSnow + 380.0, vSW.y + sin(vSW.x * 0.004) * 90.0 + sin(vSW.z * 0.006) * 70.0) * smoothstep(0.45, 0.8, vSN.y);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.45, 1.48, 1.55), sn * 0.85);\nfloat steep = smoothstep(0.85, 0.55, vSN.y) * (1.0 - sn);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.12, 1.08, 1.04), steep * 0.45);");
     };
     this.hole.add(mesh);
   }
@@ -623,7 +773,7 @@ export class World {
           "transformed.z += cos(uTime * 0.85 + ph) * 0.009 * tH * tH;",
         ].join("\n"));
       sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vTreeY;")
-        .replace("#include <map_fragment>", "#include <map_fragment>\ndiffuseColor.rgb *= mix(0.6, 1.07, smoothstep(0.04, 0.8, vTreeY));");
+        .replace("#include <map_fragment>", "#include <map_fragment>\ndiffuseColor.rgb *= mix(vec3(0.5, 0.56, 0.52), vec3(1.1, 1.06, 0.92), smoothstep(0.04, 0.85, vTreeY));");
     };
     // keep the address camera (9.5 m behind each tee, looking at the pin) clear of foliage cards; physics still uses every tree
     const cams = c.data.tees.map((t) => { const l = Math.hypot(c.pin.x - t.u, c.pin.z + t.v) || 1; return { x: t.u - ((c.pin.x - t.u) / l) * 9.5, z: -t.v - ((c.pin.z + t.v) / l) * 9.5 }; });
@@ -875,6 +1025,7 @@ export class World {
   // ---------- dynamic bits ----------
   resize(w: number, h: number): void {
     this.renderer.setSize(w, h, false);
+    this.post.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 0.8 ? 62 : 50;
     this.camera.updateProjectionMatrix();
@@ -1000,9 +1151,17 @@ export class World {
     }
   }
   focusShadow(p: V3): void {
-    this.sun.position.set(p.x + SUN_DIR.x * 400, p.y + SUN_DIR.y * 400, p.z + SUN_DIR.z * 400);
-    this.sun.target.position.set(p.x, p.y, p.z);
+    // tight frustum centred a little ahead of the ball toward the pin: covers Tanner + the camera behind him and the landing view ahead
+    const c = this.course, dx = c.pin.x - p.x, dz = c.pin.z - p.z, l = Math.hypot(dx, dz) || 1;
+    const ahead = Math.min(l * 0.5, this.quality.shadowHalf * 0.45);
+    const fx = p.x + (dx / l) * ahead, fz = p.z + (dz / l) * ahead;
+    // snap to whole shadow texels so the crisp edges never shimmer as the ball rolls
+    const tx = (this.quality.shadowHalf * 2) / this.quality.shadowSize;
+    const sx = Math.round(fx / tx) * tx, sz = Math.round(fz / tx) * tx;
+    this.sun.position.set(sx + SUN_DIR.x * 400, p.y + SUN_DIR.y * 400, sz + SUN_DIR.z * 400);
+    this.sun.target.position.set(sx, p.y, sz);
     this.sun.target.updateMatrixWorld();
+    this.turf?.focus(p.x, p.z);
   }
   update(dt: number): void {
     this.time += dt;
@@ -1080,6 +1239,7 @@ export class World {
     // vegetation distance LOD: far chunks drop out (the NAIP ortho already carries them at that range)
     const cp = this.camera.position;
     for (const ch of this.vegChunks) ch.mesh.visible = Math.hypot(ch.cx - cp.x, ch.cz - cp.z) < ch.maxDist + ch.r;
+    this.turf?.update(cp);
     for (const r of this.ripples) { r.t += dt; r.m.scale.setScalar(0.2 + r.t * 2.4); (r.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 - r.t * 0.55); }
     this.ripples = this.ripples.filter((r) => { if (r.t < 1.5) return true; this.scene.remove(r.m); r.m.geometry.dispose(); (r.m.material as THREE.Material).dispose(); return false; });
     if (this.carryT >= 0) {
@@ -1092,5 +1252,10 @@ export class World {
     if (this.waterNormal) { this.waterNormal.offset.set(this.time * 0.006, this.time * 0.0045); }
     this.updateTracer();
   }
-  render(): void { this.renderer.render(this.scene, this.camera); }
+  render(): void {
+    // count every pass of a frame together (renderer.info stays meaningful for QA / perf checks)
+    this.renderer.info.autoReset = false;
+    this.renderer.info.reset();
+    this.post.render();
+  }
 }
