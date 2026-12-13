@@ -15,6 +15,8 @@ export interface RenderQuality {
   patchCap: number;
   /** dynamic ball-patch density multiplier */
   patchDensity: number;
+  /** dynamic ball-patch radius (m): how much tactile foreground turf surrounds the ball / camera */
+  patchRadius: number;
   bloom: boolean;
   /** bloom buffer scale relative to the drawing buffer */
   bloomScale: number;
@@ -24,6 +26,6 @@ export interface RenderQuality {
 export function renderQuality(w: number, h: number): RenderQuality {
   const mobile = Math.min(w, h) < 600;
   return mobile
-    ? { mobile, shadowSize: 1536, shadowHalf: 22, shadowRadius: 2, shadowBias: -0.00025, shadowNormalBias: 0.018, turfDensity: 0.6, patchCap: 9000, patchDensity: 0.7, bloom: true, bloomScale: 0.25, samples: 4 }
-    : { mobile, shadowSize: 2048, shadowHalf: 26, shadowRadius: 2.5, shadowBias: -0.00025, shadowNormalBias: 0.018, turfDensity: 1, patchCap: 20000, patchDensity: 1, bloom: true, bloomScale: 0.5, samples: 4 };
+    ? { mobile, shadowSize: 1536, shadowHalf: 22, shadowRadius: 2, shadowBias: -0.00025, shadowNormalBias: 0.018, turfDensity: 0.6, patchCap: 10000, patchDensity: 0.7, patchRadius: 6, bloom: true, bloomScale: 0.25, samples: 4 }
+    : { mobile, shadowSize: 2048, shadowHalf: 26, shadowRadius: 2.5, shadowBias: -0.00025, shadowNormalBias: 0.018, turfDensity: 1, patchCap: 24000, patchDensity: 1, patchRadius: 8, bloom: true, bloomScale: 0.5, samples: 4 };
 }

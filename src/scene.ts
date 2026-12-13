@@ -6,11 +6,23 @@ import { SURFACES } from "./course";
 import { ATMOS_GLSL, SUN_DIR, installAtmosphere } from "./atmosphere";
 import { buildVegetation, vegMaterial, type VegChunk } from "./vegetation";
 import { buildTurf, type TurfField } from "./grass-blades";
+import { fairwayField, fairwayTexture, FAIRWAY_GLSL, type FairwayField } from "./fairway";
 import { findBunkerBoxes, inBox, type BunkerBox } from "./bunkers";
 import { renderQuality, type RenderQuality } from "./render-quality";
 import { PostFX } from "./post";
 
 installAtmosphere(); // low golden-hour sun over your right shoulder; aerial perspective on every fogged material
+// the tight sun-shadow frustum follows the ball: fade shadows out over its outer ~14 % instead of a hard straight cut
+// (otherwise a tree line half inside the frustum leaves a stippled dark ribbon across the fairway at range)
+{
+  const RET = "\t\t\treturn mix( 1.0, shadow, shadowIntensity );";
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+  if (chunk.includes(RET) && !chunk.includes("sfEdge")) {
+    THREE.ShaderChunk.shadowmap_pars_fragment = chunk.split(RET).join(
+      "\t\t\tfloat sfEdge = smoothstep( 0.0, 0.14, min( min( shadowCoord.x, 1.0 - shadowCoord.x ), min( shadowCoord.y, 1.0 - shadowCoord.y ) ) );\n" +
+      "\t\t\treturn mix( 1.0, shadow, shadowIntensity * sfEdge );");
+  }
+}
 const SKY_HORIZON = new THREE.Color("#e9d2b8");
 const FOG = new THREE.Color("#d9cbbb");
 
@@ -90,6 +102,11 @@ export class World {
   readonly quality: RenderQuality;
   private post: PostFX;
   private turf: TurfField | null = null;
+  /** real fairway field (edge SDF / centerline lateral offset / along / tee) for the current hole */
+  private cutTex: THREE.DataTexture | null = null;
+  private fwField: FairwayField | null = null;
+  /** dynamic blade patch (cx, cz, radius, on): the terrain under it matches the blade carpet exactly */
+  private patchInfo = new THREE.Vector4(0, 0, 1, 0);
   private bunkerBoxes: BunkerBox[] = [];
   turfCounts: number[] = [];
 
@@ -231,6 +248,7 @@ export class World {
     this.hole.clear();
     this.maskTex?.dispose(); this.maskTex = null;
     this.gSdfTex?.dispose(); this.gSdfTex = null;
+    this.cutTex?.dispose(); this.cutTex = null; this.fwField = null;
     this.vegChunks = [];
     this.turf = null;
     for (const p of this.particles) { this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); }
@@ -340,6 +358,7 @@ export class World {
     const grain = this.grainTex;
     const mask = this.maskTex;
     const gsdf = this.gSdfTex, gbox = this.gBox;
+    const cut = this.cutTex, patchInfo = this.patchInfo;
     const cT = this.course;
     const tees = [0, 1, 2].map((i) => {
       const t = cT.data.tees[Math.min(i, cT.data.tees.length - 1)]!;
@@ -357,9 +376,11 @@ export class World {
       sh.uniforms.uGBox = { value: gbox };
       sh.uniforms.uSun3 = { value: SUN_DIR.clone() };
       sh.uniforms.uTees = { value: tees };
+      sh.uniforms.uCut = { value: cut };
+      sh.uniforms.uPatch = { value: patchInfo };
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW; varying vec3 vGN;")
         .replace("#include <project_vertex>", "#include <project_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz; vGN = normalize(mat3(modelMatrix) * objectNormal);");
-      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;\nvarying vec3 vGN;\nuniform sampler2D uGSdf;\nuniform vec4 uGBox;\nuniform vec3 uSun3;\nuniform sampler2D uGrain;\nuniform float uGrainK;\nuniform sampler2D uMask;\nuniform vec2 uMaskTexel;\nuniform vec2 uSunXZ;\nuniform vec4 uTees[3];")
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;\nvarying vec3 vGN;\nuniform sampler2D uGSdf;\nuniform vec4 uGBox;\nuniform vec3 uSun3;\nuniform sampler2D uGrain;\nuniform float uGrainK;\nuniform sampler2D uMask;\nuniform vec2 uMaskTexel;\nuniform vec2 uSunXZ;\nuniform vec4 uTees[3];\nuniform sampler2D uCut;\nuniform vec4 uPatch;\n" + FAIRWAY_GLSL)
         .replace("#include <map_fragment>", [
           "#include <map_fragment>",
           "float gDist = length(vGW - cameraPosition);",
@@ -382,10 +403,63 @@ export class World {
           "isGreen = mix(isGreen, gIn, useS); isCollar = mix(isCollar, gCol, useS);",
           "float isApron = gApr * useS;",
           "vec3 col = diffuseColor.rgb;",
-          // mowing: ~5 m bands along the line of play (the frame's -Z axis), soft edges, visible well down the hole
-          "float band = sin(vGW.x * 0.6042 + sin(vGW.z * 0.011) * 0.7);",
-          "float stripe = smoothstep(-0.3, 0.3, band) * 2.0 - 1.0;",
-          "col *= 1.0 + stripe * 0.11 * mown * (1.0 - isGreen) * (1.0 - smoothstep(260.0, 650.0, gDist));",
+          // ================= real mown fairways (all 18 holes, src/fairway.ts) =================
+          "vec4 ct = texture2D(uCut, vMapUv);",
+          "float teeF = smoothstep(0.25, 0.75, ct.b);",
+          // organic mower edge: the real 1 m fairway outline, bilinear SDF + two octaves of wobble (no stair steps)
+          "float fsd = ct.r + (textureLod(uGrain, vGW.xz * 0.083 + 0.21, 3.0).r - 0.57) * 0.9 + (texture2D(uGrain, vGW.xz * 0.61, 1.5).r - 0.57) * 0.22;",
+          "float fsAA = max(fwidth(fsd), 0.02);",
+          "float isFair = (1.0 - smoothstep(-fsAA, fsAA, fsd)) * (1.0 - isGreen) * (1.0 - isCollar) * (1.0 - teeF);",
+          "float fcut = smoothstep(-fsAA, fsAA, fsd) * (1.0 - smoothstep(1.55, 2.05, fsd)) * (1.0 - wild) * (1.0 - teeF) * (1.0 - isGreen) * (1.0 - isCollar) * (1.0 - smoothstep(0.15, 0.35, sand));",
+          "vec3 fwAvg = textureLod(map, vMapUv, 6.0).rgb * diffuse;",
+          "float fMac = fwMacro(uGrain, vGW.xz);",
+          "float fClump = texture2D(uGrain, vGW.xz * 0.31 + 0.4, 3.0).r * 0.55 + texture2D(uGrain, vGW.xz * 0.83 + 0.2, 3.0).r * 0.45;",
+          "vec3 fwC = fwAlbedo(col, fwAvg, fMac, fClump);",
+          // mowing stripes that follow the real centerline, view- and sun-dependent (not painted bands)
+          "vec2 fT = fwTangent(uCut, vMapUv, uMaskTexel);",
+          "float fLatV = fwLat(ct.g, uGrain, vGW.xz);",
+          "float fSw = fwidth(fLatV) * 6.2831853 / FW_PERIOD;",
+          "float fStripe = fwStripe(fLatV, fSw);",
+          "vec3 fVd = normalize(vGW - cameraPosition);",
+          "float fLean = fwLean(fStripe, fVd, fT);",
+          "float fGraz = 1.0 - abs(fVd.y);",
+          "fwC = fwSheen(fwC, fStripe, fLean, fVd, fT, uSunXZ);",
+          // blade-scale grain combed along the cut (0.02-0.3 m), faded by pixel footprint so it never moires
+          "vec2 fQ = vec2(dot(vGW.xz, fT), dot(vGW.xz, vec2(-fT.y, fT.x)));",
+          "float fMicro = texture2D(uGrain, vec2(fQ.x * 1.3, fQ.y * 5.5)).r * 0.55 + texture2D(uGrain, vGW.xz * 2.4 + 0.3).r * 0.45;",
+          "float fPx = fwidth(vGW.x) + fwidth(vGW.z);",
+          "fwC *= 1.0 + (fMicro - 0.57) * 0.32 * (1.0 - smoothstep(0.03, 0.12, fPx));",
+          // mid-range turf texture between micro grain and clumps (keeps 30-120 m from going smooth / plastic)
+          "float fMid = texture2D(uGrain, vGW.xz * 0.13 + 0.55).r;",
+          "fwC *= 1.0 + (fMid - 0.57) * 0.2;",
+          // 3DEP undulations read under the low Montana sun: sun-facing slopes lift, back slopes fall into soft shade
+          "float fUnd = clamp((dot(normalize(vGN), uSun3) - uSun3.y) * 2.6, -0.2, 0.2);",
+          "fwC *= 1.0 + fUnd * 0.45;",
+          // sparse healed divots in the real landing zones (drive zone + approach zone), sand-seed filled or grown-in lighter
+          "vec2 gCen = vec2(uGBox.x + uGBox.z * 0.5, -(uGBox.y + uGBox.w * 0.5));",
+          "float toPin = length(vGW.xz - gCen);",
+          "float lz = max(smoothstep(140.0, 185.0, ct.a) * (1.0 - smoothstep(255.0, 300.0, ct.a)), smoothstep(35.0, 60.0, toPin) * (1.0 - smoothstep(140.0, 175.0, toPin)) * 0.8);",
+          "vec2 dvg = fQ / vec2(0.75, 0.5); vec2 dvc = floor(dvg); vec2 dvf = fract(dvg) - 0.5;",
+          "float dvh = fract(sin(dot(dvc, vec2(127.1, 311.7))) * 43758.5453);",
+          "vec2 dvo = (vec2(fract(dvh * 9.7), fract(dvh * 5.3)) - 0.5) * 0.45;",
+          "float dvr = length((dvf - dvo) * vec2(1.0, 1.9));",
+          "float fDiv = step(1.0 - 0.05 * lz, dvh) * (1.0 - smoothstep(0.09, 0.15, dvr)) * (1.0 - smoothstep(25.0, 45.0, gDist));",
+          "vec3 dvCol2 = mix(fwC * vec3(1.16, 1.08, 0.72), vec3(0.17, 0.145, 0.095) * (0.85 + fMicro * 0.3), step(0.45, fract(dvh * 31.0)) * 0.8);",
+          "fwC = mix(fwC, dvCol2, fDiv * 0.85);",
+          // first cut / intermediate rough: ~1.8 m band, a deeper, slightly bluer, coarser cut mown into the Montana rough
+          "vec3 fcC = fwAlbedo(col, fwAvg, fMac, fClump) * vec3(0.8, 0.86, 0.9) * (0.88 + texture2D(uGrain, vGW.xz * 1.7 + 0.9, 1.0).r * 0.22);",
+          "fcC *= 1.0 + fUnd * 0.35;",
+          "col = mix(col, fwC, isFair);",
+          // tee boxes share the same turf (no stripes); wear + divots are layered on below
+          "col = mix(col, fwAlbedo(col, fwAvg, fMac, fClump) * 1.03 * (1.0 + (fMicro - 0.57) * 0.25 * (1.0 - smoothstep(0.03, 0.12, fPx))), teeF * (1.0 - isGreen));",
+          "col = mix(col, fcC, fcut * 0.88);",
+          // intermediate rough beyond the first cut: the aerial's dark, speckled rough strip eases into a coherent longer turf
+          "float fRgh = smoothstep(1.6, 2.2, fsd) * (1.0 - smoothstep(4.0, 7.5, fsd)) * (1.0 - wild) * (1.0 - teeF) * (1.0 - isGreen) * (1.0 - isCollar) * (1.0 - smoothstep(0.15, 0.35, sand));",
+          "vec3 rgC = fcC * vec3(0.94, 0.95, 0.9) * (0.86 + texture2D(uGrain, vGW.xz * 0.6 + 0.2, 1.0).r * 0.26);",
+          "col = mix(col, rgC, fRgh * 0.6);",
+          // the height step at the mower line: a thin shadowed lip on the first-cut side, anti-aliased away at range
+          "float fEdge = smoothstep(0.0, 0.08, fsd) * (1.0 - smoothstep(0.1, 0.6, fsd)) * (1.0 - teeF) * (1.0 - isGreen) * (1.0 - isCollar);",
+          "col *= 1.0 - fEdge * 0.1 * (1.0 - smoothstep(0.08, 0.3, fsAA));",
           // greens: diagonal crosscut checker; collar a denser, darker band
           // greens: smooth light bentgrass (hue from the real 18th green), luminance kept from the NAIP / VR green
           "float gL = dot(col, vec3(0.3, 0.59, 0.11));",
@@ -413,7 +487,7 @@ export class World {
           "float g2 = texture2D(uGrain, vGW.xz * 0.21 + 0.37).r;",
           "float g3 = texture2D(uGrain, vGW.xz * 3.1).r;",
           "float gg = g1 * 0.45 + g2 * 0.3 + g3 * 0.25;",
-          "float gk = gNear * uGrainK * mix(1.0, 0.12, isGreen) * mix(1.0, 1.45, wild) * (1.0 - sand * 0.8) * mix(1.0, 0.7, mown);",
+          "float gk = gNear * uGrainK * mix(1.0, 0.12, isGreen) * mix(1.0, 1.45, wild) * (1.0 - sand * 0.8) * mix(1.0, 0.7, mown) * (1.0 - isFair * 0.75) * (1.0 - fcut * 0.5) * (1.0 - fRgh * 0.4);",
           "col *= mix(1.0, 0.72 + gg * 0.58, gk);",
           // fescue / native: golden wisps, longer blades
           "float wisp = texture2D(uGrain, vec2(vGW.x * 1.7, vGW.z * 0.33)).r;",
@@ -454,15 +528,19 @@ export class World {
           "float dvR = length((dvF - dvO) * vec2(1.0, 2.3));",
           "float isDiv = step(0.9, dvH) * (1.0 - smoothstep(0.15, 0.23, dvR)) * teeK * step(0.6, length(teeL));",
           "float healed = step(0.72, dvH) * step(dvH, 0.87) * (1.0 - smoothstep(0.1, 0.24, dvR)) * teeK;",
-          "vec3 dvCol = mix(vec3(0.11, 0.08, 0.045), vec3(0.24, 0.2, 0.12), step(0.45, dvH2));",
+          "vec3 dvCol = mix(vec3(0.17, 0.13, 0.08), vec3(0.3, 0.26, 0.17), step(0.45, dvH2));",
           "col = mix(col, dvCol * (0.85 + g3 * 0.3), isDiv * 0.9);",
           "col *= mix(vec3(1.0), vec3(1.12, 1.08, 0.8), healed * 0.55);",
           "col *= mix(vec3(1.0), vec3(1.05, 1.03, 0.9), teeK * (1.0 - smoothstep(0.5, 2.5, length(teeL * vec2(0.9, 0.5)))) * 0.7);",
           // ---- crisp mower cut line along every fairway / tee edge
           "float mEdge = smoothstep(0.22, 0.48, mown) * (1.0 - smoothstep(0.52, 0.78, mown));",
-          "col *= 1.0 - mEdge * 0.14 * gNear;",
+          "col *= 1.0 - mEdge * 0.14 * gNear * teeF;",
           // depth between the 3D blades: the soil / thatch under the turf reads a touch darker where blades stand on it
-          "col *= mix(1.0, 0.8, (1.0 - smoothstep(10.0, 17.0, gDist)) * (1.0 - isGreen) * (1.0 - inner));",
+          // under the dynamic blade patch the ground darkens exactly as the blade carpet thins out (no cutoff ring / colour step);
+          // static tee carpets keep their own near-camera soil darkening
+          "float pCov = (1.0 - smoothstep(uPatch.z * 0.4, uPatch.z, length(vGW.xz - uPatch.xy))) * uPatch.w;",
+          "col *= mix(1.0, 0.88, pCov * (1.0 - isGreen) * (1.0 - inner) * (1.0 - isCollar));",
+          "col *= mix(1.0, 0.8, (1.0 - smoothstep(10.0, 17.0, gDist)) * teeF * (1.0 - pCov) * (1.0 - inner));",
           // the turf face hanging over every bunker: a darker soil / root band right at the lip
           "col = mix(col, col * vec3(0.55, 0.5, 0.42), smoothstep(0.3, 0.45, sand) * (1.0 - smoothstep(0.45, 0.6, sand)) * 0.8);",
           // ---- native ground: dark soil / thatch and olive cured-grass patches between the sage + fescue (no bare tan at 150+ yds)
@@ -478,6 +556,8 @@ export class World {
           // bentgrass with a faint dew sheen toward the sun; dry sand matte
           "roughnessFactor = mix(roughnessFactor, 0.6, isGreen * clamp(1.0 - gDist / 120.0, 0.0, 1.0));",
           "roughnessFactor = mix(roughnessFactor, 0.84, inner);",
+          // fairway: light (away-leaning) stripes a touch glossier than dark ones
+          "roughnessFactor = mix(roughnessFactor, 0.86 - fLean * 0.06, isFair);",
         ].join("\n"))
         .replace("#include <normal_fragment_maps>", [
           "#include <normal_fragment_maps>",
@@ -509,6 +589,8 @@ export class World {
           " float spark = step(0.988, shh) * inner * clamp(1.0 - gDist / 20.0, 0.0, 1.0) * (0.3 + hv) * pxS;",
           " float dew = step(0.996, shh) * isGreen * clamp(1.0 - gDist / 18.0, 0.0, 1.0) * pow(hv, 3.0) * pxS;",
           " totalEmissiveRadiance += vec3(1.0, 0.95, 0.85) * (spark * 0.8 + dew * 0.6);",
+          // grazing-angle sky sheen off the cut blades: the silvery cast real fairways get looking down the hole
+          " totalEmissiveRadiance += vec3(0.56, 0.66, 0.78) * 0.012 * pow(fGraz, 6.0) * (0.65 + 0.35 * fLean) * isFair * (1.0 - fDiv);",
           "}",
         ].join("\n"));
     };
@@ -535,6 +617,8 @@ export class World {
     t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
     t.needsUpdate = true;
     this.maskTex = t;
+    this.fwField = fairwayField(s, c.classes, c.data.centerline as [number, number][]);
+    this.cutTex = fairwayTexture(this.fwField);
   }
   private buildTerrain(): void {
     const c = this.course;
@@ -642,7 +726,10 @@ export class World {
   private buildTurfBlades(): void {
     const s = this.course.data.surface;
     const naip = this.terrainMat.map!;
-    this.turf = buildTurf(this.course, this.hole, { time: this.treeTime, wind: this.vegWind, naip, surf: new THREE.Vector4(s.u0, s.v0, s.nu * s.step, s.nv * s.step) }, this.quality.turfDensity, this.quality.patchCap, this.quality.patchDensity);
+    this.turf = buildTurf(this.course, this.hole, {
+      time: this.treeTime, wind: this.vegWind, naip, surf: new THREE.Vector4(s.u0, s.v0, s.nu * s.step, s.nv * s.step),
+      grain: this.grainTex ?? undefined, cut: this.cutTex ?? undefined, cutTexel: new THREE.Vector2(1 / s.nu, 1 / s.nv), patch: this.patchInfo, field: this.fwField ?? undefined,
+    }, this.quality.turfDensity, this.quality.patchCap, this.quality.patchDensity, this.quality.patchRadius);
     this.turfCounts = this.turf.counts;
     const t = this.course.teePos("gold");
     this.turf.focus(t.x, t.z);

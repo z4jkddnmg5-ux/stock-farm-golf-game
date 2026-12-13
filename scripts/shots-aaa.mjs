@@ -24,8 +24,8 @@ for (const item of list) {
   let info = {};
   if (kind === "appr") {
     await page.evaluate(() => window.__golf.strike(0.97, 0));
-    await page.evaluate(() => window.__golf.finish());
-    await page.waitForFunction(() => window.__golf.mode === "aim", null, { timeout: 120000 });
+    // the swing plays before the flight starts: keep fast-forwarding until the ball has settled and we're aiming again
+    await page.waitForFunction(() => { window.__golf.finish(); return window.__golf.mode === "aim"; }, null, { timeout: 240000, polling: 400 });
     await page.waitForTimeout(4000);
   }
   if (kind === "sage" || kind === "fescue" || kind === "scrub") {
@@ -97,6 +97,67 @@ for (const item of list) {
       return best;
     }, kind);
     await page.waitForTimeout(3500);
+  }
+
+  if (kind === "fair" || kind === "fairlow" || kind === "fairmid" || kind === "fedge") {
+    info = await page.evaluate((kind) => {
+      const w = window.__golf.world, c = window.__golf.course, p = c.pin;
+      const pts = c.data.centerline.map(([u, v]) => ({ x: u, z: -v }));
+      // walk the real centerline from the tee; take the fairway point closest to ~135 m from the pin
+      let best = null;
+      for (let i = 1; i < pts.length; i++) for (let k = 0; k < 20; k++) {
+        const t = k / 20, x = pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, z = pts[i - 1].z + (pts[i].z - pts[i - 1].z) * t;
+        if (c.surfaceAt(x, z) !== "fairway") continue;
+        const d = Math.abs(Math.hypot(x - p.x, z - p.z) - 135);
+        if (!best || d < best.d) best = { x, z, d };
+      }
+      if (!best) return null;
+      const dx = p.x - best.x, dz = p.z - best.z, l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l;
+      const y = c.heightAt(best.x, best.z);
+      w.focusShadow({ x: best.x, y, z: best.z });
+      if (kind === "fedge") {
+        // walk right from the fairway point to the real fairway edge, stand 3 m inside it, look along the edge + first cut
+        const rx = -uz, rz = ux; let ex = best.x, ez = best.z;
+        for (let k = 0; k < 200 && c.surfaceAt(ex, ez) === "fairway"; k++) { ex += rx * 0.25; ez += rz * 0.25; }
+        const cx = ex - rx * 3 - ux * 3, cz = ez - rz * 3 - uz * 3;
+        w.setCamera({ x: cx, y: c.heightAt(cx, cz) + 1.5, z: cz }, { x: ex + ux * 14 + rx * 0.5, y: c.heightAt(ex + ux * 14, ez + uz * 14), z: ez + uz * 14 + rz * 0.5 }, true);
+        w.focusShadow({ x: cx, y: c.heightAt(cx, cz), z: cz });
+      } else if (kind === "fairmid") {
+        // mid-fairway on the ground looking ~120 m down the rest of the hole (mid-to-far fairway read)
+        const cx = best.x - ux * 2, cz = best.z - uz * 2;
+        w.setCamera({ x: cx, y: c.heightAt(cx, cz) + 1.75, z: cz }, { x: best.x + ux * 120, y: c.heightAt(best.x + ux * 120, best.z + uz * 120) + 1.2, z: best.z + uz * 120 }, true);
+      } else if (kind === "fair") {
+        const cx = best.x - ux * 4, cz = best.z - uz * 4;
+        w.setCamera({ x: cx, y: c.heightAt(cx, cz) + 1.7, z: cz }, { x: best.x + ux * 40, y: c.heightAt(best.x + ux * 40, best.z + uz * 40) + 0.5, z: best.z + uz * 40 }, true);
+      } else {
+        const cx = best.x - ux * 1.5 + uz * 0.6, cz = best.z - uz * 1.5 - ux * 0.6;
+        w.setCamera({ x: cx, y: c.heightAt(cx, cz) + 0.75, z: cz }, { x: best.x + ux * 4, y: c.heightAt(best.x + ux * 4, best.z + uz * 4), z: best.z + uz * 4 }, true);
+      }
+      for (const id of ["hud", "controls", "side"]) { const e = document.getElementById(id); if (e) e.style.display = "none"; }
+      const t = window.__golf.tanner(); if (t) t.visible = false;
+      w.ball.visible = false;
+      w.showPreview(null, null);
+      return best;
+    }, kind);
+    await page.waitForTimeout(4000);
+  }
+  if (kind === "teefw") {
+    // standing on the Gold tee at eye height, looking straight down the real fairway (first centerline leg), no HUD
+    info = await page.evaluate(() => {
+      const w = window.__golf.world, c = window.__golf.course, t = c.teePos("gold");
+      const cl = c.data.centerline.map(([u, v]) => ({ x: u, z: -v }));
+      const a = cl[0], b = cl[1], l = Math.hypot(b.x - a.x, b.z - a.z) || 1, ux = (b.x - a.x) / l, uz = (b.z - a.z) / l;
+      const along = Math.min(l, 230), lx = a.x + ux * along, lz = a.z + uz * along;
+      const dx = lx - t.x, dz = lz - t.z, dl = Math.hypot(dx, dz) || 1;
+      const cx = t.x - dx / dl * 3, cz = t.z - dz / dl * 3;
+      w.focusShadow({ x: t.x, y: t.y, z: t.z });
+      w.setCamera({ x: cx, y: c.heightAt(cx, cz) + 1.75, z: cz }, { x: lx, y: c.heightAt(lx, lz) + 1.0, z: lz }, true);
+      for (const id of ["hud", "controls", "side"]) { const e = document.getElementById(id); if (e) e.style.display = "none"; }
+      const tn = window.__golf.tanner(); if (tn) tn.visible = false;
+      w.showPreview(null, null);
+      return { lx, lz };
+    });
+    await page.waitForTimeout(4000);
   }
   if (kind === "green") {
     await page.evaluate(() => {
