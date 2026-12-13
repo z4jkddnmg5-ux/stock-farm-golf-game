@@ -58,3 +58,12 @@ body.ow-on #hud, body.ow-on #side, body.ow-on #controls, body.ow-on #toast, body
 #ow-speedo i { display: block; height: 4px; margin-top: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--brass), var(--copper2)); width: 0; transition: width 0.12s linear; }
 #ow-speedo em { display: block; margin-top: 5px; font-style: normal; font-size: 10px; letter-spacing: 0.16em; opacity: 0.75; }
 #ow-fade { transition: opacity 0.45s ease-in-out; }
+
+/* phones: keep the HUD from stacking (title / buttons / mini-map / toast used to overlap at 390 px) */
+@media (max-width: 600px) {
+  .ow-top { flex-direction: column; gap: 6px; padding-right: 96px; }
+  .ow-btns { justify-content: flex-start; gap: 4px; }
+  .ow-btns .ow-pill { font-size: 10px; padding: 5px 9px; }
+  #ow-mini { width: 84px; height: 84px; right: 8px; top: calc(env(safe-area-inset-top) + 8px); }
+  #ow-toast { top: calc(env(safe-area-inset-top) + 148px); max-width: 78vw; }
+}

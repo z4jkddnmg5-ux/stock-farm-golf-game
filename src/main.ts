@@ -89,18 +89,37 @@ function getOpenWorld(): Promise<OpenWorld> {
   }
   return owLoading;
 }
+/** the open world gets this long to load before we stop waiting and let the player back out (never an endless spinner) */
+const EXPLORE_WATCHDOG_MS = 150000;
+let owGaveUp = false;
+function exploreFailed(why: string, spawn: string, fromHole: number): void {
+  owGaveUp = true;
+  const l = $("loading");
+  l.innerHTML = "";
+  const box = document.createElement("div");
+  box.style.cssText = "text-align:center;max-width:560px;padding:0 20px;line-height:1.6";
+  const t = document.createElement("div"); t.textContent = "Explore Stock Farm could not finish loading."; box.appendChild(t);
+  const sm = document.createElement("div"); sm.style.cssText = "font-size:12px;opacity:.7;margin:6px 0 16px;letter-spacing:.04em"; sm.textContent = why.slice(0, 160); box.appendChild(sm);
+  const mk = (label: string, fn: () => void) => { const b = document.createElement("button"); b.className = "ow-pill"; b.style.cssText = "margin:4px 6px;pointer-events:auto;cursor:pointer"; b.textContent = label; b.addEventListener("click", fn); box.appendChild(b); };
+  mk("Try again", () => { owGaveUp = false; l.innerHTML = ""; void openExplore(spawn, fromHole); });
+  mk("Back to the course", () => { l.classList.add("hide"); l.textContent = "Loading Stock Farm Club…"; if (mode === "intro") $("intro").classList.remove("hide"); });
+  l.appendChild(box);
+}
 async function openExplore(spawn = "entrance", fromHole = 0): Promise<void> {
   if (mode === "flight" || mode === "swing") return;
   for (const id of ["complete", "picker", "scorecard", "restart", "intro"]) $(id).classList.add("hide");
   $("loading").textContent = "Loading Stock Farm open world…";
   $("loading").classList.remove("hide");
+  owGaveUp = false;
+  let wd = 0;
   try {
-    const o = await getOpenWorld();
+    const o = await Promise.race([getOpenWorld(), new Promise<never>((_, rej) => { wd = window.setTimeout(() => rej(new Error("timed out after " + EXPLORE_WATCHDOG_MS / 1000 + " s")), EXPLORE_WATCHDOG_MS); })]);
     if (fromHole) o.returnFromHole(fromHole); else o.enter(spawn);
   } catch (e) {
-    $("loading").textContent = "Could not load the open world: " + String(e);
+    console.error("[explore] failed", e);
+    exploreFailed(String((e as Error)?.message ?? e), spawn, fromHole);
     return;
-  }
+  } finally { clearTimeout(wd); }
   $("loading").classList.add("hide");
 }
 function playHoleFromExplore(n: number, tee: string): void {
@@ -202,6 +221,13 @@ async function boot(): Promise<void> {
   tanner = new Tanner();
   world.scene.add(tanner);
   window.addEventListener("pagehide", () => tanner.dispose());
+  // a lost GPU context (iOS Safari reclaims memory aggressively) cannot be resumed in place: tell the player and reload into Explore
+  world.renderer.domElement.addEventListener("webglcontextlost", (ev) => {
+    ev.preventDefault();
+    const l = $("loading"); l.textContent = "Graphics memory was reclaimed by the browser. Reloading…"; l.classList.remove("hide");
+    const u = new URL(location.href); if (ow?.active) u.searchParams.set("explore", "entrance");
+    setTimeout(() => location.replace(u.toString()), 1500);
+  });
   onResize();
   window.addEventListener("resize", onResize);
   await Promise.race([world.ready, timeout(15000)]);
@@ -240,7 +266,7 @@ async function boot(): Promise<void> {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (ow && ow.active) { ow.update(dt); ow.render(); requestAnimationFrame(loop); return; }
     // while the open world streams in, the loading card covers the canvas: don't burn the main thread / GPU on golf frames
-    if (owLoading && !ow) { requestAnimationFrame(loop); return; }
+    if (owLoading && !ow && !owGaveUp) { requestAnimationFrame(loop); return; }
     tick(dt);
     world.update(dt);
     world.render();

@@ -5,6 +5,7 @@
 // shadow map (each tree's long golden-hour shadow, cast along the real sun direction) darkens the ground's direct light
 // so distant stands still sit in their own shade.
 import * as THREE from "three";
+import { bust } from "./net";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { configurePbrTexture, PBR_FILES, type PbrKey } from "../pbr";
 import { heroMaterials, pineMatrix, pineVariant, type HeroLib, type HeroMaterials } from "../hero-assets";
@@ -17,7 +18,7 @@ export function pbrLib(base: string, renderer: THREE.WebGLRenderer): (key: PbrKe
   const an = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   return (key) => {
     let t = cache.get(key);
-    if (!t) { t = loader.load(base + PBR_FILES[key]); configurePbrTexture(t, key, an); cache.set(key, t); }
+    if (!t) { t = loader.load(bust(base + PBR_FILES[key])); configurePbrTexture(t, key, an); cache.set(key, t); }
     return t;
   };
 }

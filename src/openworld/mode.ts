@@ -1,6 +1,7 @@
 // Explore Stock Farm: GTA-style open-world controller (walking Tanner, truck / cart driving with hop-in / hop-out,
 // walk-up tee launches, range / tennis / pool / clubhouse interactions, minimap + fast travel).
 import * as THREE from "three";
+import { bust, within } from "./net";
 import "./openworld.css";
 import type { SharedTerrain } from "../course";
 import { FULL_KEYS, Tanner, clubCategory } from "../tanner";
@@ -93,9 +94,10 @@ export class OpenWorld {
   static async create(host: OwHost): Promise<OpenWorld> {
     const L = await loadOpenWorld(host.base);
     const ow = new OpenWorld(host, L);
-    await ow.world.ready;
+    // never hang the loading screen: slow / stalled layers stream in after the world is playable
+    await within(ow.world.ready, 40000, undefined, "world layers");
     // compile every world program up front (parallel where KHR_parallel_shader_compile exists) so the first frame doesn't hitch
-    try { await host.renderer.compileAsync(ow.world.scene, ow.camera); } catch { /* older drivers: compile on first draw */ }
+    await within(host.renderer.compileAsync(ow.world.scene, ow.camera), 15000, undefined, "shader precompile");
     return ow;
   }
   readonly probe = { height: (e: number, n: number) => this.world.groundAt(e, n), ground: (e: number, n: number) => this.world.ground.classify(e, n) };
@@ -695,7 +697,7 @@ export class OpenWorld {
     const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
     const g = cv.getContext("2d")!;
     g.fillStyle = "#2c3a26"; g.fillRect(0, 0, W, H);
-    const load = (src: string) => new Promise<HTMLImageElement | null>((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = this.host.base + src; });
+    const load = (src: string) => new Promise<HTMLImageElement | null>((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = bust(this.host.base + src); });
     const [ci, pi] = await Promise.all([load(d.assets.corridorNaip.file), load(d.assets.propertyNaip.file)]);
     const put = (im: HTMLImageElement | null, a: { eMin: number; eMax: number; nMin: number; nMax: number }) => { if (im) g.drawImage(im, (a.eMin - eMin) / mpp, (nMax - a.nMax) / mpp, (a.eMax - a.eMin) / mpp, (a.nMax - a.nMin) / mpp); };
     put(ci, d.assets.corridorNaip); put(pi, d.assets.propertyNaip);

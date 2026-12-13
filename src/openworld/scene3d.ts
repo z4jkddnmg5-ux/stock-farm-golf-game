@@ -19,6 +19,7 @@ import { Collider } from "./collision";
 import { buildPoolClub, poolLayout, type PoolClub, type PoolLayout } from "./pool";
 import { loadHeroLib, type HeroLib } from "../hero-assets";
 import { renderQuality } from "../render-quality";
+import { bust } from "./net";
 import type { PbrKey } from "../pbr";
 
 /** 1 m/px ground-class splat (course surfaces + OSM meadows) for the terrain shader and the CPU grass / sage classifier */
@@ -26,16 +27,16 @@ export interface OwSplat { eMin: number; nMin: number; w: number; h: number; img
 export interface OwLoaded { data: WorldData; terrain: Terrain; road: RoadCorridor; splat?: OwSplat | null }
 async function loadSplat(base: string): Promise<OwSplat | null> {
   if (typeof document === "undefined") return null;
-  const r = await fetch(base + "openworld/splat.json"); if (!r.ok) return null;
+  const r = await fetch(bust(base + "openworld/splat.json")); if (!r.ok) return null;
   const meta = (await r.json()) as { eMin: number; eMax: number; nMin: number; nMax: number; mpp: number; a: string; b: string };
-  const img = (f: string) => new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = base + "openworld/" + f.replace(/^.*\//, ""); });
+  const img = (f: string) => new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = bust(base + "openworld/" + f.replace(/^.*\//, "")); });
   const [imgA, imgB] = await Promise.all([img(meta.a), img(meta.b)]);
   const w = imgA.width, h = imgA.height;
   const px = (im: HTMLImageElement) => { const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const g = cv.getContext("2d", { willReadFrequently: true })!; g.drawImage(im, 0, 0); return g.getImageData(0, 0, w, h).data; };
   return { eMin: meta.eMin, nMin: meta.nMin, w: meta.eMax - meta.eMin, h: meta.nMax - meta.nMin, imgA, imgB, pa: px(imgA), pb: px(imgB) };
 }
 export async function loadOpenWorld(base: string): Promise<OwLoaded> {
-  const get = async (p: string) => { const r = await fetch(base + p); if (!r.ok) throw new Error(p + " " + r.status); return r; };
+  const get = async (p: string) => { const r = await fetch(bust(base + p)); if (!r.ok) throw new Error(p + " " + r.status); return r; };
   const data = (await (await get("openworld/world.json")).json()) as WorldData;
   const [pb, cb] = await Promise.all([get(data.assets.propertyDem.file).then((r) => r.arrayBuffer()), get(data.assets.corridorDem.file).then((r) => r.arrayBuffer())]);
   const terrain = new Terrain(new Heightfield(data.assets.propertyDem, i16FromBuffer(pb)), new Heightfield(data.assets.corridorDem, i16FromBuffer(cb)));
@@ -117,15 +118,15 @@ export class OwScene {
     const mark = (k: string) => { const t = performance.now(); this.timings[k] = Math.round(t - tm); tm = t; };
     loads.push(this.buildTerrain());
     mark("buildTerrain");
-    this.buildFar();
+    this.safe("buildFar", () => this.buildFar());
     mark("buildFar");
     this.buildRoad();
     mark("buildRoad");
-    this.buildCartPaths();
+    this.safe("buildCartPaths", () => this.buildCartPaths());
     mark("buildCartPaths");
-    this.buildWater();
+    this.safe("buildWater", () => this.buildWater());
     mark("buildWater");
-    this.buildHoles();
+    this.safe("buildHoles", () => this.buildHoles());
     mark("buildHoles");
     this.buildBuildings();
     mark("buildBuildings");
@@ -143,18 +144,21 @@ export class OwScene {
     mark("buildHorseFarm");
     loads.push(this.buildTrees()); // after decks / courts / lot exist so landscaping lidar returns on hardscape are dropped
     mark("buildTrees");
-    this.buildFences();
+    this.safe("buildFences", () => this.buildFences());
     mark("buildFences");
-    this.buildEntranceSign();
+    this.safe("buildEntranceSign", () => this.buildEntranceSign());
     mark("buildEntranceSign");
-    this.buildGrass();
+    this.safe("buildGrass", () => this.buildGrass());
     mark("buildGrass");
     void this.heroPines();
     const skip = new Set<THREE.Object3D>([...this.flags, ...this.waterMeshes, this.poolClub.group, this.horse.group, this.forest.group, this.clubFallback]);
     if (this.grass) skip.add(this.grass.mesh);
     this.batchStatic(skip);
-    this.ready = Promise.all(loads).then(() => undefined);
+    // a failed texture / data load must degrade (flat colours) rather than reject the whole world
+    this.ready = Promise.all(loads.map((p) => p.catch((e) => console.warn("[open world] a world layer failed to load, continuing", e)))).then(() => undefined);
   }
+  /** decorative layers must never take the whole world down: log and carry on without them */
+  private safe(name: string, fn: () => void): void { try { fn(); } catch (e) { console.warn("[open world] " + name + " failed, continuing without it", e); } }
   // ---------------- queries ----------------
   /** walkable / drivable ground height incl. the bridge deck, pool floor, pool deck and tennis plateaus */
   groundAt(e: number, n: number): number {
@@ -277,7 +281,17 @@ export class OwScene {
   // ---------------- terrain ----------------
   private texLoader = new THREE.TextureLoader();
   private loadTex(file: string): Promise<THREE.Texture> {
-    return new Promise((res, rej) => this.texLoader.load(this.base + file, (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy()); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; res(t); }, undefined, rej));
+    return new Promise((res, rej) => this.texLoader.load(bust(this.base + file), (t) => { this.shrinkForMobile(t); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy()); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; res(t); }, undefined, rej));
+  }
+  /** phones: halve the big NAIP aerials (~40 MB of GPU memory each at 0.5 m/px); iOS Safari kills tabs that run out */
+  private shrinkForMobile(t: THREE.Texture): void {
+    const im = t.image as HTMLImageElement | undefined;
+    if (!this.mobile || !im || !im.width || im.width < 1800 || typeof document === "undefined") return;
+    try {
+      const cv = document.createElement("canvas"); cv.width = Math.round(im.width / 2); cv.height = Math.round(im.height / 2);
+      const g = cv.getContext("2d"); if (!g) return;
+      g.drawImage(im, 0, 0, cv.width, cv.height); t.image = cv; t.needsUpdate = true;
+    } catch { /* keep the full-size image */ }
   }
   private grid(nu: number, nv: number, at: (i: number, j: number) => { e: number; n: number; y: number; u: number; v: number }, keep?: (i: number, j: number) => boolean): THREE.BufferGeometry {
     const pos = new Float32Array(nu * nv * 3), uv = new Float32Array(nu * nv * 2);
@@ -359,11 +373,11 @@ export class OwScene {
       return (h[p]! * (1 - a) + h[p + 1]! * a) * (1 - b) + (h[p + md.nu]! * (1 - a) + h[p + md.nu + 1]! * a) * b;
     };
     const inMid = (e: number, n: number, m: number) => e > md.e0 + m && e < md.e0 + (md.nu - 1) * md.step - m && n > md.n0 + m && n < md.n0 + (md.nv - 1) * md.step - m;
-    const midTex = this.texLoader.load(this.base + md.tex, (t) => { t.colorSpace = THREE.SRGBColorSpace; });
+    const midTex = this.texLoader.load(bust(this.base + md.tex), (t) => { t.colorSpace = THREE.SRGBColorSpace; });
     const mg = this.grid(md.nu, md.nv, (i, j) => { const e = md.e0 + i * md.step, n = md.n0 + j * md.step; return { e, n, y: midAt(e, n) - (inDem(e, n, -12) ? 2.5 : 0.3), u: i / (md.nu - 1), v: j / (md.nv - 1) }; },
       (i, j) => !inDem(md.e0 + (i + 0.5) * md.step, md.n0 + (j + 0.5) * md.step, 14));
     const mm = new THREE.Mesh(mg, this.naipMat(midTex, 0.58)); mm.receiveShadow = true; this.scene.add(mm);
-    const bTex = this.texLoader.load(this.base + bd.tex, (t) => { t.colorSpace = THREE.SRGBColorSpace; });
+    const bTex = this.texLoader.load(bust(this.base + bd.tex), (t) => { t.colorSpace = THREE.SRGBColorSpace; });
     const bg = this.grid(bd.nu, bd.nv, (i, j) => {
       const e = bd.e0 + i * bd.step, n = bd.n0 + j * bd.step;
       let y = inMid(e, n, 20) ? midAt(e, n) - 12 : s.backdropH[j * bd.nu + i]!;
@@ -535,7 +549,7 @@ export class OwScene {
       return !this.inPoolClub(e, n, 1.5);
     };
     const trees = makeTrees(this.data.trees as [number, number, number, number][], (e, n) => tr.heightAt(e, n), keep);
-    const atlas = this.texLoader.load(this.base + "tex/pines.webp");
+    const atlas = this.texLoader.load(bust(this.base + "tex/pines.webp"));
     atlas.colorSpace = THREE.SRGBColorSpace; atlas.generateMipmaps = true; atlas.anisotropy = 4;
     this.forest = new OwForest(trees, atlas, this.time, this.mobile);
     this.scene.add(this.forest.group);

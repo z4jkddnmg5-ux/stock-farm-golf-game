@@ -3,6 +3,7 @@
 // listed files are requested (no 404 noise), each decodes once (Draco via the shared decoder) and is cloned per use.
 // Anything missing or failing keeps the upgraded procedural model, so the world is always complete.
 import * as THREE from "three";
+import { bust } from "./net";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 
@@ -91,7 +92,7 @@ export class HeroLoader {
   constructor(private base: string) {
     this.loader = new GLTFLoader();
     const draco = new DRACOLoader(); draco.setDecoderPath(base + "models/draco/"); this.loader.setDRACOLoader(draco);
-    this.avail = fetch(base + OW_HERO_DIR + "manifest.json").then((r) => (r.ok ? r.json() : null)).catch(() => null).then((m) => availableHeroes(m as { files?: unknown } | null));
+    this.avail = fetch(bust(base + OW_HERO_DIR + "manifest.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((m) => availableHeroes(m as { files?: unknown } | null));
   }
   available(): Promise<Set<OwHeroId>> { return this.avail; }
   /** a fresh clone of the hero asset, or null (not shipped yet / failed) */
@@ -99,7 +100,7 @@ export class HeroLoader {
     if (!(await this.avail).has(id)) return null;
     let p = this.cache.get(id);
     if (!p) {
-      p = this.loader.loadAsync(this.base + OW_HERO_DIR + OW_HERO_FILES[id]).then((g) => tuneHeroMaterials(g.scene as THREE.Group))
+      p = this.loader.loadAsync(bust(this.base + OW_HERO_DIR + OW_HERO_FILES[id])).then((g) => tuneHeroMaterials(g.scene as THREE.Group))
         .catch((e) => { console.warn("hero asset " + id + " unavailable, keeping the procedural model", e); return null; });
       this.cache.set(id, p);
     }
