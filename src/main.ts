@@ -486,6 +486,7 @@ function prepareAim(snap = false): void {
     clubId = autoSelectClub(d, lie, course.pin.y - ball.y);
     yaw = defaultYaw(d);
   }
+  world.inFlight = false;
   world.setBall(ball);
   world.focusShadow(ball);
   world.setPuttLine(ball, course.pin);
@@ -812,6 +813,7 @@ function flightTick(dt: number): void {
   }
   world.setBall(p);
   world.focusShadow(p);
+  world.inFlight = landedAt < 0 && clubId !== "P";
   if (landedAt < 0) world.addTracerPoint(p);
   // camera: launch view for a beat, then chase
   if (clubId === "P") {
@@ -828,6 +830,7 @@ function flightTick(dt: number): void {
 }
 
 function finishShot(r: ShotResult): void {
+  world.inFlight = false;
   fireImpact();
   if (gameMode !== "round") { finishPractice(r); return; }
   const wasTee = strokes === 1;

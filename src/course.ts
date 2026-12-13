@@ -20,6 +20,8 @@ export interface HoleData {
   tees: TeeBox[];
   centerline: [number, number][];
   trees: { scale: number; near: number[]; far: number[]; farH: number[] };
+  /** traced cart path centre lines (u, v) and their real width in metres */
+  cartPaths?: { width: number; lines: [number, number][][] } | null;
 }
 
 /** Course-wide surroundings (10 m mid ring + Bitterroot / Sapphire backdrop), decoded once and shared by every hole. */

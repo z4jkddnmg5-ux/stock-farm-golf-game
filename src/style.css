@@ -214,3 +214,27 @@ body[data-mode="range"] .hole .caret, body[data-mode="putting"] .hole .caret { d
   #intro .how { margin-top: 8px; gap: 4px; font-size: 11px; }
   #intro .how li { padding: 4px 5px; }
 }
+
+/* menu on a phone held sideways: two columns so nothing scrolls off the short screen */
+.im-a, .im-b { display: contents; }
+@media (orientation: landscape) and (max-height: 520px) {
+  #intro .card { width: min(800px, 100%); display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; align-items: center; padding: 12px 16px 10px; border-radius: 16px; }
+  #intro .im-a, #intro .im-b { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+  #intro .crest { width: 34px; height: 34px; font-size: 12px; margin-bottom: 2px; border-width: 1.5px; }
+  #intro h1 { font-size: 21px; margin: 0; }
+  #intro .sub { font-size: 9px; margin-bottom: 8px; }
+  #intro .golfer-pick { margin-bottom: 8px; }
+  #intro .gp-label { margin-bottom: 4px; }
+  #intro .gp-card { padding: 5px 7px; }
+  #intro .gp-card .gp-crest { width: 26px; height: 26px; font-size: 11px; }
+  #intro .gp-card b { font-size: 12px; }
+  #intro .tees { margin-bottom: 0; }
+  #intro .tee-chip { padding: 5px 4px; font-size: 13px; }
+  #intro .cta { padding: 10px; font-size: 15px; }
+  #intro .row2 { margin-top: 6px; }
+  #intro .ghost { padding: 7px 5px; font-size: 13px; }
+  #intro .mull-note { margin-top: 6px; font-size: 10px; }
+  #intro .how { margin-top: 6px; font-size: 10px; gap: 3px; }
+  #intro .how li { padding: 3px 4px; }
+  #intro .link { margin-top: 4px; }
+}

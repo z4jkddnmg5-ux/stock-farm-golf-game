@@ -1,5 +1,6 @@
 // Three.js world: real Stock Farm 18-hole terrain, surfaces, lidar pines, Bitterroot backdrop, golden-hour light.
 import * as THREE from "three";
+import { buildCartPaths } from "./cartpaths";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Course, EnGrid, V3 } from "./course";
 import { SURFACES } from "./course";
@@ -61,6 +62,10 @@ export class World {
   private holeH = 0;
   readonly ball: THREE.Mesh;
   private ballGlow: THREE.Mesh;
+  /** true while a full shot is in the air: the ball, its halo and the tracer get a broadcast-style boost */
+  inFlight = false;
+  private flightK = 0;
+  private puttRibbon!: THREE.Mesh;
   private flag = new THREE.Group();
   private cupMesh: THREE.Mesh | null = null;
   private flagHidden = false;
@@ -188,6 +193,15 @@ export class World {
       sh.vertexShader = sh.vertexShader.replace("#include <fog_vertex>", "#include <fog_vertex>\n  gl_PointSize = min(gl_PointSize, 14.0 * " + (Math.min(2, (globalThis.devicePixelRatio || 1))).toFixed(2) + ");");
     };
     this.scene.add(this.previewDots);
+    // putt aim line: a soft continuous ribbon draped on the green under the marching dots
+    const rg = new THREE.BufferGeometry();
+    rg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(300 * 2 * 3), 3));
+    const ri: number[] = [];
+    for (let i = 0; i < 299; i++) { const a = i * 2; ri.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+    rg.setIndex(ri);
+    this.puttRibbon = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color: "#f6e7b8", transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    this.puttRibbon.frustumCulled = false; this.puttRibbon.renderOrder = 3; this.puttRibbon.visible = false;
+    this.scene.add(this.puttRibbon);
     this.targetRing = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48), new THREE.MeshBasicMaterial({ color: "#ffd87a", transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     this.targetRing.renderOrder = 3;
     this.scene.add(this.targetRing);
@@ -233,6 +247,7 @@ export class World {
     this.beads = g.beads; this.gridLines = g.lines; this.beadMat = g.mat;
     if (this.holeH) this.beadMat.uniforms.uScale!.value = this.holeH;
     this.buildWater();
+    const cart = buildCartPaths(course); if (cart) this.hole.add(cart);
     this.clearTracer();
     this.showPreview(null, null);
     this.ready = Promise.all(this.loads).then(() => undefined);
@@ -636,7 +651,7 @@ export class World {
       const cl = c.classes[k]!;
       data[k * 4] = cl === 2 || cl === 3 ? 255 : 0;
       data[k * 4 + 1] = cl === 6 ? 255 : 0;
-      data[k * 4 + 2] = cl === 0 ? 255 : cl === 7 ? 176 : 0; // native high-desert ground 1.0, golden fescue 0.69 (both "wild")
+      data[k * 4 + 2] = cl === 0 || cl === 8 ? 255 : cl === 7 ? 176 : 0; // native high-desert ground 1.0, golden fescue 0.69 (both "wild"); under the cart path ribbons: native
       data[k * 4 + 3] = cl === 4 ? 255 : cl === 5 ? 128 : 0;
     }
     // promote cells inside the mapped green outline to full green
@@ -1280,9 +1295,11 @@ export class World {
       const toCam = cam.clone().sub(a).normalize();
       const sideA = dir.clone().cross(toCam).normalize();
       const da = a.distanceTo(cam), db = b.distanceTo(cam);
-      const wa = Math.min(1.1, Math.max(0.025, da * 0.0026)), wb = Math.min(1.1, Math.max(0.025, db * 0.0026));
-      const near = (d: number) => Math.min(1, Math.max(0, (d - 6) / 26));
-      const fa = (0.2 + 0.8 * ((i - 1) / pts.length)) * near(da), fb = (0.2 + 0.8 * (i / pts.length)) * near(db);
+      const wa = Math.min(1.1, Math.max(0.03, da * 0.0034)), wb = Math.min(1.1, Math.max(0.03, db * 0.0034));
+      const near = (d: number) => Math.min(1, Math.max(0, (d - 1.5) / 9));
+      // comet: faint at the tee end, hot right behind the ball
+      const ua = (i - 1) / pts.length, ub = i / pts.length;
+      const fa = (0.1 + 0.9 * Math.pow(ua, 1.6)) * near(da), fb = (0.1 + 0.9 * Math.pow(ub, 1.6)) * near(db);
       const quad = [a.clone().addScaledVector(sideA, wa), a.clone().addScaledVector(sideA, -wa), b.clone().addScaledVector(sideA, wb), b.clone().addScaledVector(sideA, -wb)];
       const order = [0, 1, 2, 2, 1, 3];
       const fade = [fa, fa, fb, fb];
@@ -1313,7 +1330,8 @@ export class World {
     }
     pg.setDrawRange(0, n);
     pg.attributes.position!.needsUpdate = true;
-    (this.previewDots.material as THREE.PointsMaterial).size = Math.max(0.07, ringRadius * 0.12);
+    (this.previewDots.material as THREE.PointsMaterial).size = ringRadius < 1 ? 0.1 : Math.max(0.07, ringRadius * 0.12);
+    this.updatePuttRibbon(ringRadius < 1 ? path : null);
     this.targetRing.visible = !!landing;
     if (landing) {
       const nrm = this.course.normalAt(landing.x, landing.z);
@@ -1321,6 +1339,27 @@ export class World {
       this.targetRing.lookAt(landing.x + nrm.x, this.targetRing.position.y + nrm.y, landing.z + nrm.z);
       this.targetRing.scale.setScalar(ringRadius);
     }
+  }
+  private updatePuttRibbon(path: V3[] | null): void {
+    const m = this.puttRibbon;
+    if (!path || path.length < 3) { m.visible = false; return; }
+    const step = Math.max(1, Math.ceil(path.length / 298));
+    const pts: V3[] = [];
+    for (let i = 0; i < path.length; i += step) pts.push(path[i]!);
+    if (pts[pts.length - 1] !== path[path.length - 1]) pts.push(path[path.length - 1]!);
+    const arr = m.geometry.attributes.position!.array as Float32Array;
+    const n = Math.min(pts.length, 299);
+    for (let i = 0; i < n; i++) {
+      const a = pts[Math.max(0, i - 1)]!, b = pts[Math.min(n - 1, i + 1)]!;
+      let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+      const w = 0.028 * (1 - 0.55 * (i / Math.max(1, n - 1))); // tapers toward the cup
+      const p = pts[i]!;
+      arr[i * 6] = p.x - dz * w; arr[i * 6 + 1] = p.y + 0.012; arr[i * 6 + 2] = p.z + dx * w;
+      arr[i * 6 + 3] = p.x + dz * w; arr[i * 6 + 4] = p.y + 0.012; arr[i * 6 + 5] = p.z - dx * w;
+    }
+    m.geometry.setDrawRange(0, Math.max(0, (n - 1) * 6));
+    m.geometry.attributes.position!.needsUpdate = true;
+    m.visible = n > 1;
   }
   /** impact effects: turf divot + dust, landing puffs, sand explosion, water spray with an expanding ripple, needle shower */
   puff(p: V3, kind: "sand" | "leaves" | "splash" | "grass" | "land"): void {
@@ -1376,11 +1415,12 @@ export class World {
     this.camera.lookAt(this.camLook);
     // ball readable at any distance
     const d = this.ball.position.distanceTo(this.camera.position);
-    const r = Math.max(0.0214, d * 0.0042);
+    this.flightK += ((this.inFlight ? 1 : 0) - this.flightK) * Math.min(1, dt * 5);
+    const r = Math.max(0.0214, d * (0.0042 + 0.0042 * this.flightK));
     this.ball.scale.setScalar(r);
     this.ballGlow.position.copy(this.ball.position);
-    this.ballGlow.scale.setScalar(r * 2.2);
-    (this.ballGlow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.14, Math.min(0.28, d / 300));
+    this.ballGlow.scale.setScalar(r * (2.2 + 1.1 * this.flightK));
+    (this.ballGlow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.14, Math.min(0.28, d / 300)) + 0.2 * this.flightK;
     const bx = this.ball.position.x, bz = this.ball.position.z;
     const gy = this.course.inBounds(bx, bz) ? this.course.heightAt(bx, bz) : this.ball.position.y - r;
     const air = this.ball.position.y - r - gy;

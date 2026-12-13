@@ -20,9 +20,9 @@ export interface GolferDef {
 
 export const ROSTER: readonly GolferDef[] = [
   { id: "tanner", name: "Tanner Marlatt", title: "Director of Golf", glb: "models/tanner.glb", height: 1.86, handed: "right", tempo: 1, ready: true },
-  { id: "jake", name: "Jake", title: "Member", glb: "models/golfers/jake.glb", height: 1.8, handed: "right", tempo: 1, ready: false },
-  { id: "gino", name: "Gino", title: "Member", glb: "models/golfers/gino.glb", height: 1.76, handed: "right", tempo: 0.92, ready: false },
-  { id: "conor", name: "Conor", title: "Member", glb: "models/golfers/conor.glb", height: 1.86, handed: "right", tempo: 1.06, ready: false },
+  { id: "jake", name: "Jake", title: "Member", glb: "models/golfers/jake.glb", height: 1.8, handed: "right", tempo: 1, ready: true },
+  { id: "gino", name: "Gino", title: "Member", glb: "models/golfers/gino.glb", height: 1.76, handed: "right", tempo: 0.92, ready: true },
+  { id: "conor", name: "Conor", title: "Member", glb: "models/golfers/conor.glb", height: 1.86, handed: "right", tempo: 1.06, ready: true },
 ];
 
 export const DEFAULT_GOLFER = "tanner";
