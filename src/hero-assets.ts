@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { deadline } from "./net";
 import type { Tree } from "./course";
 import type { PbrKey } from "./pbr";
 
@@ -95,24 +96,36 @@ function primitives(root: THREE.Object3D): { name: string; parts: { geometry: TH
 }
 
 let libPromise: Promise<HeroLib | null> | null = null;
-/** load (once per session) and decode every hero .glb; resolves null if anything fails so the card fallback stays */
-export function loadHeroLib(base: string): Promise<HeroLib | null> {
-  if (libPromise) return libPromise;
+/** one full attempt with a fresh Draco loader (a failed decoder / wasm fetch is cached forever inside a DRACOLoader) */
+async function loadHeroLibOnce(base: string): Promise<HeroLib> {
   const loader = new GLTFLoader();
   const draco = new DRACOLoader();
   draco.setDecoderPath(base + "models/draco/");
   loader.setDRACOLoader(draco);
-  const one = (f: string) => loader.loadAsync(base + f).then((g) => primitives(g.scene));
-  libPromise = Promise.all([...PINE_FILES.map(one), one(BOULDER_FILE), one(MARKER_FILE), one(SAGE_FILE)])
-    .then((r) => ({
+  try {
+    const one = (f: string) => loader.loadAsync(base + f).then((g) => primitives(g.scene));
+    const r = await deadline(Promise.all([...PINE_FILES.map(one), one(BOULDER_FILE), one(MARKER_FILE), one(SAGE_FILE)]), 30000, "hero foliage");
+    return {
       pines: r.slice(0, 3).map((x) => x[0]!.parts),
       pinesLod: r.slice(0, 3).map((x) => (x[1] ?? x[0]!).parts),
       boulders: r[3]!.map((x) => x.parts[0]!.geometry),
       marker: r[4]![0]!.parts,
       sage: r[5]![0]!.parts,
-    }))
-    .catch((e) => { console.warn("hero assets unavailable, keeping pine cards", e); libPromise = null; return null; })
-    .finally(() => draco.dispose());
+    };
+  } finally { draco.dispose(); }
+}
+/** load (once per session) and decode every hero .glb, retrying transient network / empty-body failures; resolves null if it still fails so the card fallback stays */
+export function loadHeroLib(base: string): Promise<HeroLib | null> {
+  if (libPromise) return libPromise;
+  libPromise = (async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { return await loadHeroLibOnce(base); }
+      catch (e) { console.warn("hero assets attempt " + (attempt + 1) + " failed", e); await new Promise((r) => setTimeout(r, 600 * (attempt + 1))); }
+    }
+    console.warn("hero assets unavailable, keeping pine cards");
+    libPromise = null;
+    return null;
+  })();
   return libPromise;
 }
 

@@ -559,11 +559,13 @@ export class OwScene {
       const sh = bakeTreeShadows(trees, new THREE.Vector3(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z), { eMin: this.splat.eMin, nMin: this.splat.nMin, w: this.splat.w, h: this.splat.h }, 2);
       if (sh) this.gu.uTreeSh.value = sh;
     }
-    return loadHeroLib(this.base).then((lib) => {
+    // the sculpted pines / sage / boulders stream in AFTER the world is playable (card trees are already placed): never block \`ready\` on them
+    void loadHeroLib(this.base).then((lib) => {
       if (!lib) return;
       this.forest.attachHero(lib, this.pbr);
       this.heroLib = lib; this.buildSage(lib); // no-op until the NAIP sage scan lands (whichever finishes last builds)
     }).catch((e) => console.warn("hero foliage unavailable", e));
+    return Promise.resolve();
   }
   /** NAIP-derived Big Sagebrush: silvery low-saturation pixels on the 0.5 m property imagery outside fairways / roads */
   /** decks, courts, the lot and building pads: nothing grows there */

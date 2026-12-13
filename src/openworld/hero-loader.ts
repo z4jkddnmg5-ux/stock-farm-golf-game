@@ -3,7 +3,7 @@
 // listed files are requested (no 404 noise), each decodes once (Draco via the shared decoder) and is cloned per use.
 // Anything missing or failing keeps the upgraded procedural model, so the world is always complete.
 import * as THREE from "three";
-import { bust } from "./net";
+import { bust, deadline } from "./net";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 
@@ -89,10 +89,15 @@ export class HeroLoader {
   private avail: Promise<Set<OwHeroId>>;
   private cache = new Map<OwHeroId, Promise<THREE.Group | null>>();
   private loader: GLTFLoader;
+  private draco: DRACOLoader | null = null;
   constructor(private base: string) {
-    this.loader = new GLTFLoader();
-    const draco = new DRACOLoader(); draco.setDecoderPath(base + "models/draco/"); this.loader.setDRACOLoader(draco);
+    this.loader = this.makeLoader();
     this.avail = fetch(bust(base + OW_HERO_DIR + "manifest.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((m) => availableHeroes(m as { files?: unknown } | null));
+  }
+  private makeLoader(): GLTFLoader {
+    const l = new GLTFLoader();
+    const draco = new DRACOLoader(); draco.setDecoderPath(this.base + "models/draco/"); l.setDRACOLoader(draco); this.draco = draco;
+    return l;
   }
   available(): Promise<Set<OwHeroId>> { return this.avail; }
   /** a fresh clone of the hero asset, or null (not shipped yet / failed) */
@@ -100,8 +105,17 @@ export class HeroLoader {
     if (!(await this.avail).has(id)) return null;
     let p = this.cache.get(id);
     if (!p) {
-      p = this.loader.loadAsync(bust(this.base + OW_HERO_DIR + OW_HERO_FILES[id])).then((g) => tuneHeroMaterials(g.scene as THREE.Group))
-        .catch((e) => { console.warn("hero asset " + id + " unavailable, keeping the procedural model", e); return null; });
+      p = (async () => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try { return tuneHeroMaterials((await deadline(this.loader.loadAsync(bust(this.base + OW_HERO_DIR + OW_HERO_FILES[id])), 30000, "hero asset " + id)).scene as THREE.Group); }
+          catch (e) {
+            if (attempt === 2) { console.warn("hero asset " + id + " unavailable, keeping the procedural model", e); return null; }
+            this.draco?.dispose(); this.loader = this.makeLoader(); // a failed decoder / wasm fetch is cached inside the old DRACOLoader
+            await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+          }
+        }
+        return null;
+      })();
       this.cache.set(id, p);
     }
     const src = await p;

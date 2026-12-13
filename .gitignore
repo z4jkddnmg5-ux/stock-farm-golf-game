@@ -3,3 +3,5 @@ dist
 tmp-verify
 *.log
 .deploy
+backup-tanner-*
+tmp-golfer
