@@ -28,6 +28,7 @@
   </header>
 
   <aside id="side">
+    <button id="btn-explore" class="icon" aria-label="Explore Stock Farm"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15.5 8.5l-2 5-5 2 2-5z" fill="currentColor"/></svg><span>Explore</span></button>
     <button id="btn-holes2" class="icon" aria-label="Pick a hole"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Holes</span></button>
     <button id="btn-green" class="icon" aria-label="Peek green"><svg viewBox="0 0 24 24"><path d="M7 21V3l10 4-10 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><ellipse cx="9" cy="21" rx="6" ry="1.6" fill="currentColor" opacity=".5"/></svg><span>Green</span></button>
     <button id="btn-over" class="icon" aria-label="Overhead view"><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z M9 4v14 M15 6v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Map</span></button>
@@ -66,6 +67,7 @@
         <button class="tee-chip silver" data-tee="silver">Silver<small>3005</small></button>
       </div>
       <button id="start" class="cta">Start 18 Holes</button>
+      <button id="start-explore" class="cta explore">Explore Stock Farm</button>
       <div class="row2"><button id="start-pick" class="ghost">Pick a Hole<small>Play any hole 1–18</small></button><button id="start-back" class="ghost">Start Back 9<small>Hole 10</small></button></div>
       <p class="mull-note">3 mulligans per nine · Restart any time</p>
       <ol class="how">
@@ -90,6 +92,7 @@
       </div>
       <button id="next" class="cta">Next · Hole 2</button>
       <div class="row2"><button id="replay" class="ghost">Replay Hole</button><button id="res-card" class="ghost">Scorecard</button></div>
+      <div class="row2 one hide" id="res-explore-row"><button id="res-explore" class="ghost">Return to Explore<small>Back to roaming the property</small></button></div>
     </div>
   </section>
 

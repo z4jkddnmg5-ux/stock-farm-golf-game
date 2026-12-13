@@ -1,0 +1,52 @@
+/* Explore Stock Farm HUD: dark pine glass, brass + copper, Cinzel */
+body.ow-on #hud, body.ow-on #side, body.ow-on #controls, body.ow-on #toast, body.ow-on #vignette { display: none !important; }
+#ow-hud { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+#ow-hud button { pointer-events: auto; }
+.ow-top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start; padding: calc(env(safe-area-inset-top) + 10px) 12px 10px; background: linear-gradient(180deg, rgba(10,22,16,0.62), rgba(10,22,16,0)); }
+.ow-brand small { display: block; font-family: Cinzel, Georgia, serif; letter-spacing: 0.16em; text-transform: uppercase; font-size: 10px; color: var(--brass2); }
+.ow-brand b { display: block; font-family: Cinzel, Georgia, serif; font-size: 20px; letter-spacing: 0.03em; text-shadow: 0 1px 3px rgba(0,0,0,0.6); }
+.ow-brand span { display: block; font-size: 12px; color: var(--cream); opacity: 0.85; margin-top: 2px; }
+.ow-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ow-pill { background: var(--glass); border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; font-family: Cinzel, Georgia, serif; font-size: 12px; letter-spacing: 0.08em; color: var(--brass2); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: inset 0 1px 0 rgba(230,199,127,0.12), 0 2px 8px rgba(0,0,0,0.25); }
+#ow-mini { position: absolute; right: 12px; top: calc(env(safe-area-inset-top) + 64px); width: 150px; height: 150px; border-radius: 50%; box-shadow: 0 4px 16px rgba(0,0,0,0.45); }
+#ow-prompt { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 150px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; background: rgba(16,35,26,0.86); border: 1px solid var(--brass); border-radius: 999px; padding: 10px 20px 10px 10px; font-family: Cinzel, Georgia, serif; font-weight: 700; font-size: 16px; color: var(--cream); box-shadow: 0 6px 20px rgba(0,0,0,0.4); animation: owpop 0.2s ease-out; white-space: nowrap; }
+#ow-prompt kbd { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--brass); color: var(--pine); font-family: inherit; font-size: 15px; }
+@keyframes owpop { from { transform: translateX(-50%) scale(0.92); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
+#ow-stick { position: absolute; left: 22px; bottom: calc(env(safe-area-inset-bottom) + 24px); width: 120px; height: 120px; border-radius: 50%; background: rgba(16,35,26,0.35); border: 1px solid var(--line); pointer-events: auto; touch-action: none; display: grid; place-items: center; }
+#ow-stick i { width: 52px; height: 52px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, var(--brass2), var(--brass) 60%, #8a6a30); box-shadow: 0 3px 10px rgba(0,0,0,0.45); }
+@media (hover: hover) and (pointer: fine) { #ow-stick { opacity: 0.55; } }
+#ow-swing { position: absolute; right: 22px; bottom: calc(env(safe-area-inset-bottom) + 28px); width: 96px; height: 96px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, var(--copper2), var(--copper) 65%, #7c4022); color: var(--cream); font-family: Cinzel, Georgia, serif; font-weight: 700; letter-spacing: 0.1em; border: 2px solid var(--brass2); box-shadow: 0 6px 18px rgba(0,0,0,0.45); }
+#ow-club { position: absolute; right: 128px; bottom: calc(env(safe-area-inset-bottom) + 40px); background: var(--glass); border: 1px solid var(--line); border-radius: 14px; padding: 8px 14px; text-align: left; backdrop-filter: blur(6px); }
+#ow-club small { display: block; font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--brass2); }
+#ow-club b { font-family: Cinzel, Georgia, serif; font-size: 16px; display: block; }
+#ow-club span { font-size: 11px; opacity: 0.8; }
+#ow-meter { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 210px); transform: translateX(-50%); width: min(70vw, 360px); height: 14px; border-radius: 7px; background: rgba(16,35,26,0.8); border: 1px solid var(--brass); overflow: hidden; }
+#ow-meter-fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--brass), var(--copper2)); }
+#ow-tennis { position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 76px); transform: translateX(-50%); background: var(--glass); border: 1px solid var(--line); border-radius: 16px; padding: 8px 18px; text-align: center; backdrop-filter: blur(6px); min-width: 230px; }
+#ow-tennis small { display: block; font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--brass2); }
+#ow-tennis b { display: block; font-family: Cinzel, Georgia, serif; font-size: 18px; }
+#ow-tennis span { display: block; font-size: 13px; color: var(--brass2); }
+#ow-tennis em { display: block; font-style: normal; font-size: 12px; opacity: 0.85; margin-top: 2px; }
+#ow-toast { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); background: var(--glass); border: 1px solid var(--line); border-radius: 16px; padding: 10px 20px; text-align: center; backdrop-filter: blur(6px); max-width: 86vw; }
+#ow-toast b { display: block; font-family: Cinzel, Georgia, serif; font-size: 20px; }
+#ow-toast small { display: block; font-size: 12px; opacity: 0.85; margin-top: 2px; }
+#ow-toast.gold b { color: var(--brass2); }
+#ow-fade { position: absolute; inset: 0; background: #0b1610; opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+#ow-fade.on { opacity: 1; }
+.ow-map-card { max-width: min(96vw, 780px) !important; }
+#ow-bigmap { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); margin: 6px 0 10px; }
+.ow-spawns { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; max-height: 34vh; overflow: auto; }
+.ow-spawns .pick-head { grid-column: 1 / -1; }
+.ow-spawn { background: rgba(16,35,26,0.7); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; text-align: left; }
+.ow-spawn b { display: block; font-family: Cinzel, Georgia, serif; font-size: 13px; color: var(--cream); }
+.ow-spawn small { display: block; font-size: 10px; opacity: 0.75; }
+.ow-spawn.tee { text-align: center; }
+.ow-spawn.tee b { font-size: 18px; color: var(--brass2); }
+.ow-spawns:has(.tee) { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+#ow-drinks-list { display: grid; gap: 6px; margin: 8px 0 12px; }
+.ow-drink { display: grid; grid-template-columns: 22px 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; text-align: left; background: rgba(16,35,26,0.7); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.ow-drink i { grid-row: 1 / 3; width: 18px; height: 26px; border-radius: 3px 3px 6px 6px; border: 1px solid rgba(255,255,255,0.4); }
+.ow-drink b { font-family: Cinzel, Georgia, serif; font-size: 14px; }
+.ow-drink small { font-size: 11px; opacity: 0.8; }
+#btn-explore svg { color: var(--copper2); }
+.cta.explore { margin-top: 8px; background: linear-gradient(180deg, var(--copper2), var(--copper)); }

@@ -10,6 +10,7 @@ import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } fr
 import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
 import { MiniCamp } from "./minicamp/controller";
 import { Tanner, clubCategory, thirdPersonCam } from "./tanner";
+import { OpenWorld } from "./openworld/mode";
 
 interface ManifestHole { hole: number; par: number; strokeIndex?: number; data: string; naip: string; tees: Record<string, number>; elevChangeFt: number }
 interface Manifest { course: string; place: string; holes: ManifestHole[]; shared: string }
@@ -70,6 +71,60 @@ const meter = { phase: 0, value: 0, power: 0, acc: 0 };
 let mc: MiniCamp | null = null;
 interface SavedRound { hole: number; ball: V3; strokes: number; stats: HoleStats; lie: Surface; onGreenYet: boolean; mode: Mode }
 let savedRound: SavedRound | null = null;
+// ---------------- Explore Stock Farm (open world) ----------------
+let ow: OpenWorld | null = null;
+let owLoading: Promise<OpenWorld> | null = null;
+/** hole launched by walking / driving up to its tee in the open world (0 = none) */
+let owHole = 0;
+function getOpenWorld(): Promise<OpenWorld> {
+  if (ow) return Promise.resolve(ow);
+  if (!owLoading) {
+    owLoading = OpenWorld.create({
+      renderer: world.renderer, tanner, shared, base: BASE,
+      playHole: (n, tee) => playHoleFromExplore(n, tee),
+      exitToGolf: () => exitExplore(),
+      unlockAudio: () => sfx.unlock(),
+    }).then((o) => { ow = o; return o; });
+    owLoading.catch(() => { owLoading = null; });
+  }
+  return owLoading;
+}
+async function openExplore(spawn = "entrance", fromHole = 0): Promise<void> {
+  if (mode === "flight" || mode === "swing") return;
+  for (const id of ["complete", "picker", "scorecard", "restart", "intro"]) $(id).classList.add("hide");
+  $("loading").textContent = "Loading Stock Farm open world…";
+  $("loading").classList.remove("hide");
+  try {
+    const o = await getOpenWorld();
+    if (fromHole) o.returnFromHole(fromHole); else o.enter(spawn);
+  } catch (e) {
+    $("loading").textContent = "Could not load the open world: " + String(e);
+    return;
+  }
+  $("loading").classList.add("hide");
+}
+function playHoleFromExplore(n: number, tee: string): void {
+  ow?.leave();
+  world.scene.add(tanner);
+  tanner.visible = true;
+  owHole = n;
+  if (tee === "copper" || tee === "gold" || tee === "silver") {
+    teeId = tee;
+    document.querySelectorAll<HTMLButtonElement>(".tee-chip").forEach((x) => x.classList.toggle("on", x.dataset.tee === tee));
+  }
+  if (course.data.hole === n) { round.startHole(n); resetHole(); mode = "aim"; prepareAim(true); }
+  else void loadHole(n);
+}
+function exitExplore(): void {
+  ow?.leave();
+  world.scene.add(tanner);
+  tanner.visible = true;
+  tanner.anim.reset();
+  if (mode === "intro" || mode === "loading") { mode = "intro"; resetHole(); $("intro").classList.remove("hide"); introCamera(); }
+  else if (mode === "done") { placeTanner(); showComplete(); }
+  else { placeTanner(); aimCamera(true); }
+  updateHud();
+}
 /** swap hole geometry only (Mini-Camp): the stroke-play round, its card and mulligans are untouched */
 async function loadCourse(n: number): Promise<void> {
   if (course && course.data.hole === n) return;
@@ -178,9 +233,12 @@ async function boot(): Promise<void> {
     mode = "intro";
     introCamera();
   }
+  const explore = params.get("explore");
+  if (explore) void openExplore(explore);
   let last = performance.now();
   const loop = (now: number) => {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (ow && ow.active) { ow.update(dt); ow.render(); requestAnimationFrame(loop); return; }
     tick(dt);
     world.update(dt);
     world.render();
@@ -189,7 +247,7 @@ async function boot(): Promise<void> {
   requestAnimationFrame(loop);
   (window as unknown as { __golf: unknown }).__golf = { get mode() { return mode; }, get ball() { return ball; }, get strokes() { return strokes; },
     get hole() { return round.current; }, get mulligans() { return round.mulligans; }, get mull() { return [...round.mull]; }, restartNine: (n: Nine) => restartNine(n), restartRound: () => restartRound(), openScorecard: () => openScorecard(false), openPicker: () => openPicker(), get vegCounts() { return world.vegCounts; }, get minicamp() { return mc; }, get shotT() { return shotT; }, get recommended() { return recommended; }, get yaw() { return yaw; }, get courseHole() { return course.data.hole; }, get canMulligan() { return round.canMulligan(); }, get totals() { return round.totals(); }, get rows() { return round.rows(); },
-    loadHole: (n: number) => loadHole(n), mulligan: () => takeMulligan(), autoplay: () => autoplay(), finish() { fireImpact(); if (mode === "flight" && shot) shotT = shot.duration; }, tanner: () => tanner, get swingPhase() { return tanner.anim.phase; }, strike(p: number, a: number) { if (mode !== "aim") return; meter.power = p; meter.acc = a; strike(); }, setYaw(y: number) { yaw = y; previewDirty = true; aimCamera(); }, get shot() { return shot && { events: shot.events.map((e) => e.type + ":" + (e.surface ?? "") + "@" + e.p.z.toFixed(0)), total: shot.total, carry: shot.carry }; }, world, course };
+    loadHole: (n: number) => loadHole(n), explore: (id?: string) => openExplore(id ?? "entrance"), get ow() { return ow; }, mulligan: () => takeMulligan(), autoplay: () => autoplay(), finish() { fireImpact(); if (mode === "flight" && shot) shotT = shot.duration; }, tanner: () => tanner, get swingPhase() { return tanner.anim.phase; }, strike(p: number, a: number) { if (mode !== "aim") return; meter.power = p; meter.acc = a; strike(); }, setYaw(y: number) { yaw = y; previewDirty = true; aimCamera(); }, get shot() { return shot && { events: shot.events.map((e) => e.type + ":" + (e.surface ?? "") + "@" + e.p.z.toFixed(0)), total: shot.total, carry: shot.carry }; }, world, course };
 }
 
 function prefetch(n: number): void { if (n >= 1 && n <= HOLES) void holeData(n).catch(() => undefined); }
@@ -735,6 +793,7 @@ function showComplete(): void {
   $("st-putts").textContent = String(stats.putts);
   $("st-drive").textContent = stats.longestDriveYd ? stats.longestDriveYd + " yds" : "—";
   $("complete").dataset.cel = celebrates(strokes, par);
+  $("res-explore-row").classList.toggle("hide", !owHole);
   $("complete").classList.remove("hide");
 }
 
@@ -796,6 +855,9 @@ function bindInput(): void {
   $("replay").addEventListener("click", () => { sfx.unlock(); restartHole(); });
   $("res-card").addEventListener("click", () => { sfx.unlock(); openScorecard(false); });
   $("btn-holes").addEventListener("click", () => { sfx.unlock(); openPicker(); });
+  $("start-explore").addEventListener("click", () => { sfx.unlock(); void openExplore("entrance"); });
+  $("btn-explore").addEventListener("click", () => { sfx.unlock(); void openExplore("entrance", owHole && course.data.hole === owHole ? owHole : 0); });
+  $("res-explore").addEventListener("click", () => { sfx.unlock(); void openExplore("entrance", owHole || course.data.hole); });
   $("btn-holes2").addEventListener("click", () => { sfx.unlock(); openPicker(); });
   $("start-pick").addEventListener("click", () => { sfx.unlock(); openPicker(); });
   $("picker-close").addEventListener("click", () => $("picker").classList.add("hide"));
