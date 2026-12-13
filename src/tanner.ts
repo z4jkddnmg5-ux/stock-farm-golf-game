@@ -7,7 +7,9 @@
  */
 import * as THREE from "three";
 import type { ClubId } from "./physics";
-import { BONE_NAMES, REST, boneFrames, buildBodyGeometries, buildCapGeometries, buildGlassesGeometries, buildHandGeometry, buildHeadGeometries, buildShoeGeometries, fabricNormal } from "./tanner-body";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { GlbRig, BONE_NAMES, REST, boneFrames, buildBodyGeometries, buildCapGeometries, buildGlassesGeometries, buildHandGeometry, buildHeadGeometries, buildShoeGeometries, fabricNormal } from "./tanner-body";
 
 export type ClubCat = "driver" | "wood" | "iron" | "wedge" | "putter";
 export function clubCategory(id: ClubId | string): ClubCat {
@@ -352,13 +354,95 @@ export class Tanner extends THREE.Group {
   skeleton!: THREE.Skeleton;
   readonly skinned: THREE.SkinnedMesh[] = [];
   joints!: Joints;
+  /** the sculpted AAA character (public/models/tanner.glb) once it has streamed in; until then the procedural rig stands in */
+  model: THREE.Object3D | null = null;
+  glb: GlbRig | null = null;
+  /** resolves true once the sculpted model is live (false if it could not load: the procedural rig stays) */
+  readonly modelReady: Promise<boolean>;
+  private disposed = false;
 
-  constructor() {
+  constructor(opts: { model?: boolean; modelUrl?: string } = {}) {
     super();
     this.name = "Tanner";
     this.build();
     this.setClub("driver");
     this.applyPose(this.anim.current());
+    const browser = typeof window !== "undefined" && typeof document !== "undefined";
+    this.modelReady = opts.model ?? browser ? this.loadModel(opts.modelUrl ?? Tanner.modelUrl()) : Promise.resolve(false);
+  }
+  static modelUrl(): string {
+    const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/";
+    return base + "models/tanner.glb";
+  }
+  private async loadModel(url: string): Promise<boolean> {
+    try {
+      const loader = new GLTFLoader();
+      const draco = new DRACOLoader();
+      draco.setDecoderPath(url.replace(/[^/]*$/, "") + "draco/");
+      loader.setDRACOLoader(draco);
+      const gltf = await loader.loadAsync(url);
+      draco.dispose();
+      if (this.disposed) { Tanner.disposeTree(gltf.scene); return false; }
+      this.attachModel(gltf.scene);
+      return true;
+    } catch (e) {
+      console.warn("Tanner: sculpted model unavailable, keeping the procedural rig", e);
+      return false;
+    }
+  }
+  /** swap the procedural stand-in for the sculpted, skinned character (clubs stay shared) */
+  attachModel(scene: THREE.Object3D): void {
+    const rig = new GlbRig(scene);
+    scene.name = "tanner-model";
+    scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      m.material = Array.isArray(m.material) ? mats.map((x) => Tanner.upgradeMaterial(x, m)) : Tanner.upgradeMaterial(mats[0]!, m);
+    });
+    for (const c of [...this.children]) {
+      if (c.name.startsWith("club-") || (c as THREE.Bone).isBone) continue;
+      c.visible = false;
+    }
+    this.add(scene);
+    this.model = scene; this.glb = rig;
+    this.applyPose(this.anim.current());
+  }
+  /** glTF PBR -> physically based cloth / skin / leather / lens response tuned for the Stock Farm sun */
+  static upgradeMaterial(src: THREE.Material, mesh: THREE.Mesh): THREE.Material {
+    const s = src as THREE.MeshStandardMaterial;
+    const n = (src.name || "").toLowerCase();
+    const phys = (extra: THREE.MeshPhysicalMaterialParameters) => {
+      const m = new THREE.MeshPhysicalMaterial({ name: src.name, color: s.color, map: s.map, normalMap: s.normalMap, normalScale: s.normalScale, roughness: s.roughness, metalness: s.metalness, roughnessMap: s.roughnessMap, metalnessMap: s.metalnessMap, aoMap: s.aoMap, alphaTest: s.alphaTest, transparent: s.transparent, side: s.side, ...extra });
+      src.dispose();
+      return m;
+    };
+    if (n.startsWith("beard")) {
+      s.alphaTest = 0.4; s.transparent = false; s.side = THREE.DoubleSide; s.alphaToCoverage = true; s.depthWrite = true;
+      mesh.castShadow = false; mesh.renderOrder = 2;
+      return s;
+    }
+    if (n === "outfit") return phys({ sheen: 0.45, sheenRoughness: 0.75, sheenColor: new THREE.Color("#55607a"), envMapIntensity: 0.7 });
+    if (n === "polonavy") return phys({ sheen: 0.45, sheenRoughness: 0.75, sheenColor: new THREE.Color("#3a4766") });
+    if (n === "skin") return phys({ sheen: 0.25, sheenRoughness: 0.45, sheenColor: new THREE.Color("#ffc4a4"), roughness: 0.5, specularIntensity: 0.6 });
+    if (n === "capcotton") return phys({ sheen: 0.5, sheenRoughness: 0.6, sheenColor: new THREE.Color("#ffffff") });
+    if (n === "glovelether" || n === "glovelEather" || n === "gloveleather") return phys({ sheen: 0.35, sheenColor: new THREE.Color("#ffffff"), roughness: 0.48 });
+    if (n === "shoeleather" || n === "beltleather" || n === "waysfarerframe" || n === "wayfarerframe") return phys({ clearcoat: n === "wayfarerframe" ? 1 : 0.45, clearcoatRoughness: n === "wayfarerframe" ? 0.08 : 0.35 });
+    if (n === "wayfarerlens") return phys({ clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 2.2, side: THREE.DoubleSide });
+    return s;
+  }
+  private static disposeTree(root: THREE.Object3D): void {
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.geometry.dispose();
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+        for (const v of Object.values(mat)) if (v && (v as THREE.Texture).isTexture) (v as THREE.Texture).dispose();
+        mat.dispose();
+      }
+      (m as THREE.SkinnedMesh).skeleton?.dispose();
+    });
   }
   private mat(o: THREE.MeshPhysicalMaterialParameters): THREE.MeshPhysicalMaterial { const m = new THREE.MeshPhysicalMaterial(o); this.mats.push(m); return m; }
   private geo<T extends THREE.BufferGeometry>(g: T): T { this.geos.push(g); return g; }
@@ -520,13 +604,17 @@ export class Tanner extends THREE.Group {
       const hand = p["hand" + s]!; hand.position.copy(L ? j.hL : j.hR); hand.quaternion.copy(j.clubQ);
     }
     p.head!.position.copy(j.head).add(V(0, 0.075, 0.02).applyQuaternion(j.headQ)); p.head!.quaternion.copy(j.headQ);
+    this.glb?.pose(j);
     const club = this.clubs.get(this.cat)!;
     // club origin = lead-hand grip point (the grip runs ~4 cm above it)
     club.position.copy(j.gripL); club.quaternion.copy(j.clubQ);
+    if (this.glb) club.position.add(this.glb.gripShift);
   }
   /** World position of the clubhead (face centre). */
   clubHeadWorld(): THREE.Vector3 { return this.joints.clubHead.clone().applyMatrix4(this.matrixWorld); }
   dispose(): void {
+    this.disposed = true;
+    if (this.model) { Tanner.disposeTree(this.model); this.model.removeFromParent(); this.model = null; this.glb = null; }
     this.removeFromParent();
     for (const g of new Set(this.geos)) g.dispose();
     this.skeleton?.dispose();

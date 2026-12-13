@@ -421,3 +421,333 @@ export function fabricNormal(kind: "pique" | "twill" | "leather" | "skin" | "cap
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
   return t;
 }
+
+
+// ---------------- sculpted AAA model (public/models/tanner.glb) ----------------
+/**
+ * Drives the sculpted, skinned MakeHuman-based Tanner (.glb, game-engine skeleton: pelvis / spine_01-03 / neck_01 / head /
+ * clavicle / upperarm / lowerarm / hand / 5 fingers x 3 / thigh / calf / foot / ball) from the pose solver's joint frames.
+ * Torso frames are copied from the solver; arms and legs are re-solved with the model's own bone lengths so both hands lock
+ * onto the grip and both feet onto the solver's heel / foot frames, with hinge-preserving elbows and knees, half the hand
+ * roll carried by the forearm (no candy-wrapper wrists), fingers curled around the grip and toes kept flat as the trail heel rises.
+ */
+export const GLB_REQUIRED_BONES = ["pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head", "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l", "clavicle_r", "upperarm_r", "lowerarm_r", "hand_r", "thigh_l", "calf_l", "foot_l", "ball_l", "thigh_r", "calf_r", "foot_r", "ball_r"] as const;
+type Side = "l" | "r";
+const FINGERS = ["index", "middle", "ring", "pinky"] as const;
+/** grip curl per finger segment (rad): fingers wrap a ~2.6 cm grip; the trail index is the "trigger" finger */
+const CURL: Record<Side, Record<(typeof FINGERS)[number] | "thumb", [number, number, number]>> = {
+  l: { index: [0.95, 1.05, 0.6], middle: [1.05, 1.15, 0.65], ring: [1.1, 1.15, 0.65], pinky: [1.15, 1.1, 0.6], thumb: [0.25, 0.25, 0.15] },
+  r: { index: [0.8, 1.15, 0.7], middle: [1.05, 1.15, 0.65], ring: [1.1, 1.15, 0.65], pinky: [1.15, 1.1, 0.6], thumb: [0.35, 0.45, 0.25] },
+};
+export interface GlbGripTune { palm: THREE.Vector3; shaftK: number; palmOff: number; knuckleOff: number; acrossOff: number }
+export const GLB_GRIP: Record<Side, GlbGripTune> = {
+  l: { palm: new THREE.Vector3(-1, 0.0, 0.25), shaftK: 0.55, palmOff: 0.022, knuckleOff: -0.008, acrossOff: 0.0 },
+  r: { palm: new THREE.Vector3(1, 0.0, 0.25), shaftK: 0.55, palmOff: 0.022, knuckleOff: -0.008, acrossOff: 0.0 },
+};
+/** where each thumb tip points, relative to its grip point in the club frame (x target, -y down the shaft, -z toward the golfer) */
+export const GLB_THUMB: Record<Side, THREE.Vector3> = { l: new THREE.Vector3(-0.006, -0.065, -0.014), r: new THREE.Vector3(0.008, -0.075, -0.012) };
+function basisQ(dir: THREE.Vector3, axis: THREE.Vector3): THREE.Quaternion {
+  const x = dir.clone().normalize();
+  const y = axis.clone().addScaledVector(x, -axis.dot(x));
+  if (y.lengthSq() < 1e-10) y.set(0, 1, 0).addScaledVector(x, -x.y);
+  y.normalize();
+  const z = x.clone().cross(y);
+  return Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+/** rotation taking the rest (dir, axis) frame onto the current one */
+function frameDelta(d0: THREE.Vector3, a0: THREE.Vector3, d1: THREE.Vector3, a1: THREE.Vector3): THREE.Quaternion {
+  return basisQ(d1, a1).multiply(basisQ(d0, a0).invert());
+}
+/** two-bone IK returning the mid joint and the hinge axis (normal of the bend plane) */
+function ik2(a: THREE.Vector3, t: THREE.Vector3, l1: number, l2: number, pole: THREE.Vector3): { mid: THREE.Vector3; end: THREE.Vector3; hinge: THREE.Vector3 } {
+  const d = t.clone().sub(a);
+  const raw = d.length();
+  const dist = Math.min(Math.max(raw, Math.abs(l1 - l2) + 1e-3), l1 + l2 - 2e-3);
+  const dir = raw > 1e-6 ? d.multiplyScalar(1 / raw) : V(0, -1, 0);
+  const cos = (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist);
+  const sin = Math.sqrt(Math.max(0, 1 - cos * cos));
+  const n = pole.clone().sub(a);
+  n.addScaledVector(dir, -n.dot(dir));
+  if (n.lengthSq() < 1e-8) n.set(0, 0, 1).addScaledVector(dir, -dir.z);
+  n.normalize();
+  const mid = a.clone().addScaledVector(dir, l1 * cos).addScaledVector(n, l1 * sin);
+  return { mid, end: a.clone().addScaledVector(dir, dist), hinge: dir.clone().cross(n).normalize() };
+}
+/** twist part of q about a unit axis (swing-twist decomposition) */
+function twistOf(q: THREE.Quaternion, axis: THREE.Vector3): THREE.Quaternion {
+  const p = axis.clone().multiplyScalar(q.x * axis.x + q.y * axis.y + q.z * axis.z);
+  const t = new THREE.Quaternion(p.x, p.y, p.z, q.w);
+  const l = Math.hypot(t.x, t.y, t.z, t.w);
+  return l < 1e-9 ? Q() : t.set(t.x / l, t.y / l, t.z / l, t.w / l);
+}
+interface LimbRest { l1: number; l2: number; d1: THREE.Vector3; d2: THREE.Vector3; hinge: THREE.Vector3 }
+interface HandRest { hoff: THREE.Quaternion; wristFromGrip: THREE.Vector3; foreAxis: THREE.Vector3; curlAxis: Record<string, THREE.Vector3> }
+
+export class GlbRig {
+  readonly root: THREE.Object3D;
+  readonly bones = new Map<string, THREE.Bone>();
+  private list: THREE.Bone[] = [];
+  private restWQ = new Map<THREE.Bone, THREE.Quaternion>();
+  private restWP = new Map<THREE.Bone, THREE.Vector3>();
+  private restLP = new Map<THREE.Bone, THREE.Vector3>();
+  private restLQ = new Map<THREE.Bone, THREE.Quaternion>();
+  private wq = new Map<THREE.Bone, THREE.Quaternion>();
+  private wp = new Map<THREE.Bone, THREE.Vector3>();
+  private baseQ = Q(); private baseP = V();
+  private arm: Record<Side, LimbRest>;
+  private leg: Record<Side, LimbRest>;
+  private hand: Record<Side, HandRest>;
+  /** ankle height above the sole and forward of the heel contact in the rest pose */
+  private ankleUp = 0.085; private ankleFwd = 0.055;
+  readonly restPelvis: THREE.Vector3;
+  /** last solved wrist / ankle targets (for tests + debugging) */
+  readonly targets: Record<string, THREE.Vector3> = {};
+
+  constructor(root: THREE.Object3D) {
+    this.root = root;
+    root.updateMatrixWorld(true);
+    const inv = root.matrixWorld.clone().invert();
+    root.traverse((o) => { if ((o as THREE.Bone).isBone && !this.bones.has(o.name)) this.bones.set(o.name, o as THREE.Bone); });
+    for (const n of GLB_REQUIRED_BONES) if (!this.bones.has(n)) throw new Error("tanner.glb is missing bone " + n);
+    // topological order (parents first)
+    const seen = new Set<THREE.Bone>();
+    const visit = (b: THREE.Bone) => { if (seen.has(b)) return; const p = b.parent as THREE.Bone; if (p && p.isBone) visit(p); seen.add(b); this.list.push(b); };
+    for (const b of this.bones.values()) visit(b);
+    const m = new THREE.Matrix4(), s = V();
+    for (const b of this.list) {
+      const p = V(), q = Q();
+      m.multiplyMatrices(inv, b.matrixWorld).decompose(p, q, s);
+      this.restWP.set(b, p); this.restWQ.set(b, q);
+      this.restLP.set(b, b.position.clone()); this.restLQ.set(b, b.quaternion.clone());
+      this.wq.set(b, q.clone()); this.wp.set(b, p.clone());
+    }
+    // the first bone's parent frame (armature node) in model space
+    const first = this.list[0]!;
+    const par = first.parent!;
+    m.multiplyMatrices(inv, par.matrixWorld).decompose(this.baseP, this.baseQ, s);
+    const P = (n: string) => this.restWP.get(this.bones.get(n)!)!.clone();
+    this.restPelvis = P("pelvis");
+    const limb = (a: string, b: string, c: string, fwdHint: THREE.Vector3 | null): LimbRest => {
+      const A = P(a), B = P(b), C = P(c);
+      const d1 = B.clone().sub(A), d2 = C.clone().sub(B);
+      const l1 = d1.length(), l2 = d2.length();
+      const re = C.clone().sub(A).normalize();
+      let n = d1.clone().addScaledVector(re, -d1.dot(re));
+      if (fwdHint && (n.lengthSq() < 1e-6 || n.normalize().dot(fwdHint) < 0.2)) n = fwdHint.clone().addScaledVector(re, -fwdHint.dot(re));
+      n.normalize();
+      return { l1, l2, d1: d1.normalize(), d2: d2.normalize(), hinge: re.clone().cross(n).normalize() };
+    };
+    this.arm = { l: limb("upperarm_l", "lowerarm_l", "hand_l", null), r: limb("upperarm_r", "lowerarm_r", "hand_r", null) };
+    this.leg = { l: limb("thigh_l", "calf_l", "foot_l", V(0, 0, 1)), r: limb("thigh_r", "calf_r", "foot_r", V(0, 0, 1)) };
+    const fl = P("foot_l");
+    let sole = Infinity;
+    const tmp = V(), toRoot = new THREE.Matrix4();
+    root.traverse((o) => {
+      const sm = o as THREE.SkinnedMesh;
+      if (!sm.isSkinnedMesh || !/shoe/i.test(sm.name)) return;
+      sm.skeleton.update();
+      toRoot.multiplyMatrices(inv, sm.matrixWorld);
+      const n = sm.geometry.attributes.position!.count;
+      for (let i = 0; i < n; i += 3) { sm.getVertexPosition(i, tmp); tmp.applyMatrix4(toRoot); sole = Math.min(sole, tmp.y); }
+    });
+    if (!Number.isFinite(sole)) sole = 0;
+    this.ankleUp = fl.y - sole;
+    this.hand = { l: this.handRest("l"), r: this.handRest("r") };
+  }
+
+  private handRest(s: Side): HandRest {
+    const P = (n: string) => this.restWP.get(this.bones.get(n + "_" + s)!)!.clone();
+    const has = (n: string) => this.bones.has(n + "_" + s);
+    const H = P("hand");
+    const mid = has("middle_01") ? P("middle_01") : H.clone().add(V(0, -0.08, 0));
+    const idx = has("index_01") ? P("index_01") : mid.clone().add(V(s === "l" ? 0.02 : -0.02, 0, 0.01));
+    const pky = has("pinky_01") ? P("pinky_01") : mid.clone().add(V(s === "l" ? -0.02 : 0.02, 0, -0.01));
+    const k0 = mid.clone().sub(H).normalize();
+    const a0 = idx.clone().sub(pky).normalize();
+    const p0 = k0.clone().cross(a0).normalize();
+    const th = has("thumb_02") ? P("thumb_02") : H;
+    if (p0.dot(th.clone().sub(mid)) < 0) p0.negate();
+    const tune = GLB_GRIP[s];
+    const s0 = k0.clone().addScaledVector(a0, tune.shaftK).normalize();
+    // club-local target frame: shaft toward the clubhead (-y), palm facing per hand
+    const sC = V(0, -1, 0);
+    const pC = tune.palm.clone().normalize();
+    const hoff = basisQ(sC, pC).multiply(basisQ(s0, p0).invert());
+    const gc = idx.clone().add(pky).multiplyScalar(0.5).addScaledVector(p0, tune.palmOff).addScaledVector(k0, tune.knuckleOff).addScaledVector(a0, tune.acrossOff);
+    const curlAxis: Record<string, THREE.Vector3> = {};
+    for (const f of [...FINGERS, "thumb"] as const) {
+      if (!has(f + "_01")) continue;
+      const a = P(f + "_01"), b = has(f + "_02") ? P(f + "_02") : a.clone().add(k0);
+      const fd = b.clone().sub(a).normalize();
+      // thumb curls across the palm toward the little finger; fingers curl toward the palm
+      curlAxis[f] = f === "thumb" ? fd.clone().cross(p0.clone().add(a0.clone().negate()).normalize()).normalize() : fd.clone().cross(p0).normalize();
+    }
+    return { hoff, wristFromGrip: H.clone().sub(gc), foreAxis: H.clone().sub(P("lowerarm")).normalize(), curlAxis };
+  }
+
+  private setW(b: THREE.Bone, q: THREE.Quaternion): void { this.wq.set(b, q); }
+  /** forward-kinematics position + (default rest-relative) orientation for one bone from its parent */
+  private fk(b: THREE.Bone, explicit?: THREE.Quaternion): void {
+    const par = b.parent as THREE.Bone;
+    const pq = par && par.isBone ? this.wq.get(par)! : this.baseQ;
+    const pp = par && par.isBone ? this.wp.get(par)! : this.baseP;
+    this.wp.set(b, pp.clone().add(this.restLP.get(b)!.clone().applyQuaternion(pq)));
+    this.wq.set(b, explicit ?? pq.clone().multiply(this.restLQ.get(b)!));
+  }
+  private B(n: string): THREE.Bone { return this.bones.get(n)!; }
+  private R(n: string): THREE.Quaternion { return this.restWQ.get(this.B(n))!.clone(); }
+
+  /** world-space shift applied to the club + both grips this frame when the sculpted arms cannot reach the solver's grip (club in the air only) */
+  readonly gripShift = V();
+  /** model pelvis offset that puts the sculpted shoulders where the solver's are (legs re-solve below) */
+  readonly bodyShift = V();
+  pose(j: BodyJoints & { gripL: THREE.Vector3; gripR: THREE.Vector3 }): void {
+    // pass 1: torso only, to measure where the sculpted shoulders land vs the solver's
+    const m = this.solve(j, V(), V(), true);
+    const off = j.shL.clone().add(j.shR).multiplyScalar(0.5).sub(m.shoulderMid);
+    // never lift the hips beyond what the legs can reach (feet stay planted)
+    for (const s of ["l", "r"] as const) {
+      const hip = m.hip[s].clone().add(off), T = m.ankle[s];
+      const lim = (this.leg[s].l1 + this.leg[s].l2) * 0.985;
+      const d = hip.distanceTo(T);
+      if (d > lim) { const dir = hip.clone().sub(T).normalize(); off.y -= (d - lim) / Math.max(0.35, dir.y); }
+    }
+    this.bodyShift.copy(off);
+    // pass 2: full body; slide the club (and both grips) toward the shoulders when the arms are short of it
+    const shift = V();
+    for (let it = 0; it < 3; it++) {
+      const r = this.solve(j, off, shift, true);
+      let moved = false;
+      for (const s of ["l", "r"] as const) {
+        const reach = (this.arm[s].l1 + this.arm[s].l2) * 0.992;
+        const d = r.wrist[s].distanceTo(r.shoulder[s]);
+        if (d > reach + 1e-4) { shift.addScaledVector(r.shoulder[s].clone().sub(r.wrist[s]).normalize(), d - reach); moved = true; }
+      }
+      if (!moved) break;
+    }
+    this.gripShift.copy(shift);
+    this.solve(j, off, shift, false);
+  }
+  private solve(j: BodyJoints & { gripL: THREE.Vector3; gripR: THREE.Vector3 }, off: THREE.Vector3, gshift: THREE.Vector3, probe: boolean): { shoulderMid: THREE.Vector3; hip: Record<Side, THREE.Vector3>; ankle: Record<Side, THREE.Vector3>; wrist: Record<Side, THREE.Vector3>; shoulder: Record<Side, THREE.Vector3> } {
+    const done = new Set<THREE.Bone>();
+    const set = (n: string, q?: THREE.Quaternion) => { const b = this.B(n); this.fkChain(b, done); this.fk(b, q); done.add(b); };
+    const out = { shoulderMid: V(), hip: { l: V(), r: V() }, ankle: { l: V(), r: V() }, wrist: { l: V(), r: V() }, shoulder: { l: V(), r: V() } };
+    const pel = this.B("pelvis");
+    this.fkChain(pel, done);
+    const pelQ = j.pelvisQ.clone().multiply(this.R("pelvis"));
+    const pelP = j.pelvis.clone().add(this.restPelvis.clone().sub(REST.pelvis).applyQuaternion(j.pelvisQ)).add(off);
+    this.wq.set(pel, pelQ); this.wp.set(pel, pelP); done.add(pel);
+    const sp = [["spine_01", 0.4], ["spine_02", 0.75], ["spine_03", 1]] as const;
+    for (const [n, t] of sp) set(n, j.pelvisQ.clone().slerp(j.chestQ, t).multiply(this.R(n)));
+    set("neck_01", j.chestQ.clone().slerp(j.headQ, 0.5).multiply(this.R("neck_01")));
+    set("head", j.headQ.clone().multiply(this.R("head")));
+    for (const s of ["l", "r"] as const) {
+      const clav = this.B("clavicle_" + s);
+      this.fkChain(clav, done); this.fk(clav, j.chestQ.clone().multiply(this.R("clavicle_" + s)));
+      this.fk(this.B("upperarm_" + s));
+      out.shoulderMid.addScaledVector(this.wp.get(this.B("upperarm_" + s))!, 0.5);
+    }
+    // legs: model-length IK to the solver's foot frames
+    for (const s of ["l", "r"] as const) {
+      const L = s === "l";
+      const footQ = L ? j.footQL : j.footQR, heel = L ? j.heelL : j.heelR, knee = L ? j.kneeL : j.kneeR, hip = L ? j.hipL : j.hipR, ank = L ? j.ankL : j.ankR;
+      const thigh = this.B("thigh_" + s);
+      this.fkChain(thigh, done); this.fk(thigh); done.add(thigh);
+      const H = this.wp.get(thigh)!.clone();
+      const T = heel.clone().add(V(0, this.ankleUp, this.ankleFwd).applyQuaternion(footQ));
+      out.hip[s].copy(H); out.ankle[s].copy(T);
+      if (probe && off.lengthSq() === 0 && gshift.lengthSq() === 0) continue;
+      const mid = hip.clone().add(ank).multiplyScalar(0.5);
+      const pole = knee.clone().add(knee.clone().sub(mid).multiplyScalar(4)).add(V(0, 0, 0.05).applyQuaternion(footQ));
+      const lr = this.leg[s];
+      const k = ik2(H, T, lr.l1, lr.l2, pole);
+      this.targets["ankle_" + s] = T; this.targets["ankleReached_" + s] = k.end;
+      const dq1 = frameDelta(lr.d1, lr.hinge, k.mid.clone().sub(H), k.hinge);
+      const dq2 = frameDelta(lr.d2, lr.hinge, k.end.clone().sub(k.mid), k.hinge);
+      this.wq.set(thigh, dq1.multiply(this.R("thigh_" + s)));
+      set("calf_" + s, dq2.multiply(this.R("calf_" + s)));
+      set("foot_" + s, footQ.clone().multiply(this.R("foot_" + s)));
+      // toes stay flat on the turf while the heel peels up
+      const f = V(0, 0, 1).applyQuaternion(footQ);
+      const yawQ = Q().setFromAxisAngle(V(0, 1, 0), Math.atan2(f.x, f.z));
+      set("ball_" + s, yawQ.multiply(this.R("ball_" + s)));
+    }
+    if (probe && off.lengthSq() === 0 && gshift.lengthSq() === 0) return out;
+    // arms: hands locked to the grip in the club frame, model-length IK from the (slightly shrugging) shoulders
+    for (const s of ["l", "r"] as const) {
+      const L = s === "l";
+      const hr = this.hand[s], ar = this.arm[s];
+      const dHand = j.clubQ.clone().multiply(hr.hoff);
+      const grip = (L ? j.gripL : j.gripR).clone().add(gshift);
+      const wrist = grip.clone().add(hr.wristFromGrip.clone().applyQuaternion(dHand));
+      const chestD = j.chestQ.clone();
+      const clav = this.B("clavicle_" + s);
+      this.fk(clav, chestD.clone().multiply(this.R("clavicle_" + s)));
+      const up = this.B("upperarm_" + s);
+      this.fk(up);
+      let S = this.wp.get(up)!.clone();
+      // clavicle shrug toward far / high targets (scapular elevation + protraction)
+      const restDir = ar.d1.clone().applyQuaternion(chestD);
+      const want = wrist.clone().sub(S);
+      const reach = want.length() / (ar.l1 + ar.l2);
+      const sh = Q().setFromUnitVectors(restDir, want.clone().normalize());
+      const amt = Math.min(0.3, 0.1 + Math.max(0, reach - 0.85) * 0.9);
+      this.wq.set(clav, Q().slerp(sh, amt).multiply(chestD).multiply(this.R("clavicle_" + s)));
+      done.add(clav);
+      this.fk(up); S = this.wp.get(up)!.clone();
+      out.wrist[s].copy(wrist); out.shoulder[s].copy(S);
+      if (probe) { done.add(up); continue; }
+      const el = L ? j.elL : j.elR, shj = L ? j.shL : j.shR, hj = L ? j.hL : j.hR;
+      const midS = shj.clone().add(hj).multiplyScalar(0.5);
+      const pole = el.clone().add(el.clone().sub(midS).multiplyScalar(4));
+      const k = ik2(S, wrist, ar.l1, ar.l2, pole);
+      this.targets["wrist_" + s] = wrist; this.targets["wristReached_" + s] = k.end;
+      const dq1 = frameDelta(ar.d1, ar.hinge, k.mid.clone().sub(S), k.hinge);
+      let dq2 = frameDelta(ar.d2, ar.hinge, k.end.clone().sub(k.mid), k.hinge);
+      // forearm carries half of the hand's roll about the forearm axis
+      const rel = dq2.clone().invert().multiply(dHand);
+      const tw = twistOf(rel, hr.foreAxis);
+      dq2 = dq2.multiply(Q().slerp(tw, 0.5));
+      this.wq.set(up, dq1.multiply(this.R("upperarm_" + s))); done.add(up);
+      set("lowerarm_" + s, dq2.multiply(this.R("lowerarm_" + s)));
+      set("hand_" + s, dHand.clone().multiply(this.R("hand_" + s)));
+      // thumb lies down the shaft: lead thumb on the golfer-facing, trail side of the grip; trail thumb just target side of it
+      if (this.bones.has("thumb_01_" + s) && this.bones.has("thumb_03_" + s)) {
+        set("thumb_01_" + s, dHand.clone().multiply(this.R("thumb_01_" + s)));
+        const base = this.wp.get(this.B("thumb_01_" + s))!;
+        const restDir = this.restWP.get(this.B("thumb_03_" + s))!.clone().sub(this.restWP.get(this.B("thumb_01_" + s))!).normalize().applyQuaternion(dHand);
+        const tgt = grip.clone().add(GLB_THUMB[s].clone().applyQuaternion(j.clubQ));
+        const aim = Q().setFromUnitVectors(restDir, tgt.sub(base).normalize());
+        for (let i = 1; i <= 3; i++) { const n = "thumb_0" + i + "_" + s; if (this.bones.has(n)) set(n, aim.clone().multiply(dHand).multiply(Q().setFromAxisAngle(hr.curlAxis.thumb ?? V(1, 0, 0), 0.08 * (i - 1))).multiply(this.R(n))); }
+      }
+      for (const f of FINGERS) {
+        const ax = hr.curlAxis[f]; if (!ax) continue;
+        const c = CURL[s][f]; let acc = 0;
+        for (let i = 1; i <= 3; i++) {
+          const n = f + "_0" + i + "_" + s; if (!this.bones.has(n)) break;
+          acc += c[i - 1]!;
+          set(n, dHand.clone().multiply(Q().setFromAxisAngle(ax, acc)).multiply(this.R(n)));
+        }
+      }
+    }
+    if (probe) return out;
+    for (const b of this.list) if (!done.has(b)) { this.fk(b); done.add(b); }
+    for (const b of this.list) {
+      const par = b.parent as THREE.Bone;
+      const pq = par && par.isBone ? this.wq.get(par)! : this.baseQ;
+      const pp = par && par.isBone ? this.wp.get(par)! : this.baseP;
+      b.quaternion.copy(pq.clone().invert().multiply(this.wq.get(b)!));
+      b.position.copy(this.wp.get(b)!.clone().sub(pp).applyQuaternion(pq.clone().invert()));
+    }
+    return out;
+  }
+  /** make sure every ancestor of b has a world frame this pass (rest-relative if not set explicitly) */
+  private fkChain(b: THREE.Bone, done: Set<THREE.Bone>): void {
+    const chain: THREE.Bone[] = [];
+    let p = b.parent as THREE.Bone;
+    while (p && p.isBone && !done.has(p)) { chain.unshift(p); p = p.parent as THREE.Bone; }
+    for (const c of chain) { this.fk(c); done.add(c); }
+  }
+  /** model-space world position of a bone after the last pose() */
+  worldPos(n: string): THREE.Vector3 { return this.wp.get(this.B(n))!.clone(); }
+}
