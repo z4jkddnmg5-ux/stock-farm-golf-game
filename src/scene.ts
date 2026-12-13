@@ -4,12 +4,15 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Course, EnGrid, V3 } from "./course";
 import { SURFACES } from "./course";
 import { ATMOS_GLSL, SUN_DIR, installAtmosphere } from "./atmosphere";
-import { buildVegetation, vegMaterial, type VegChunk } from "./vegetation";
+import { buildVegetation, TILE_FILL, vegMaterial, type VegChunk } from "./vegetation";
 import { buildTurf, type TurfField } from "./grass-blades";
 import { fairwayField, fairwayTexture, FAIRWAY_GLSL, type FairwayField } from "./fairway";
 import { findBunkerBoxes, inBox, type BunkerBox } from "./bunkers";
 import { renderQuality, type RenderQuality } from "./render-quality";
 import { PostFX } from "./post";
+import { buildSkyEnvironment, CUMULUS_GLSL, ENV_INTENSITY } from "./sky-ibl";
+import { boulderSpots, buildBoulders, buildHeroPines, buildHeroSage, SAGE_HERO_DIST, heroMaterials, HERO_HOLES, loadHeroLib, teeMarker, updateHeroLod, type HeroChunk, type HeroMaterials } from "./hero-assets";
+import { configurePbrTexture, isColorMap, nativeStrength, PBR_FILES, TERRAIN_PBR_ALBEDO, TERRAIN_PBR_DEFINES, TERRAIN_PBR_NORMAL, TERRAIN_PBR_PARS, TERRAIN_PBR_ROUGH, type PbrKey, type TerrainPbrUniforms } from "./pbr";
 
 installAtmosphere(); // low golden-hour sun over your right shoulder; aerial perspective on every fogged material
 // the tight sun-shadow frustum follows the ball: fade shadows out over its outer ~14 % instead of a hard straight cut
@@ -124,7 +127,7 @@ export class World {
     this.scene.fog = new THREE.FogExp2(FOG, 0.000075);
     this.scene.background = SKY_HORIZON.clone();
 
-    const hemi = new THREE.HemisphereLight(new THREE.Color("#d4e4fb"), new THREE.Color("#66583a"), 1.6);
+    const hemi = new THREE.HemisphereLight(new THREE.Color("#d4e4fb"), new THREE.Color("#66583a"), 1.15); // the IBL now carries most sky fill
     this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight(new THREE.Color("#ffeed4"), 3.8);
     this.sun.castShadow = true;
@@ -192,11 +195,9 @@ export class World {
     this.contact.renderOrder = 2;
     this.scene.add(this.contact);
     // sky reflections for water / ball
-    const pm = new THREE.PMREMGenerator(this.renderer);
-    const skyScene = new THREE.Scene(); skyScene.add((this as unknown as { sky: THREE.Mesh }).sky.clone());
-    this.scene.environment = pm.fromScene(skyScene, 0, 1, 100000).texture;
-    this.scene.environmentIntensity = 0.42; // sky-bounced IBL: cool fill in shadow, glossy reflections on clubs / flagstick / water / dew
-    pm.dispose();
+    // HDR sky dome (gradient + cumulus + sun) + earthy ground hemisphere baked to a PMREM environment (src/sky-ibl.ts)
+    this.scene.environment = buildSkyEnvironment(this.renderer, (this as unknown as { sky: THREE.Mesh }).sky);
+    this.scene.environmentIntensity = ENV_INTENSITY; // directional sky light + ground bounce on every PBR surface
     this.post = new PostFX(this.renderer, this.scene, this.camera, this.quality);
     this.post.setSize(Math.max(1, canvas.clientWidth || window.innerWidth), Math.max(1, canvas.clientHeight || window.innerHeight));
     this.ready = this.loadHole(course);
@@ -312,6 +313,7 @@ export class World {
       vertexShader: "varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
       fragmentShader: [
         ATMOS_GLSL,
+        CUMULUS_GLSL,
         "varying vec3 vDir;",
         "float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }",
         "void main(){",
@@ -322,7 +324,8 @@ export class World {
         " float cn = 0.0, ca = 0.5; vec2 q = cp;",
         " for (int i = 0; i < 4; i++) { cn += ca * (sin(q.x * 1.7 + sin(q.y * 0.9)) * 0.5 + 0.5) * (sin(q.y * 2.3 + q.x * 0.4) * 0.5 + 0.5); q = mat2(1.6, 1.2, -1.2, 1.6) * q + 3.1; ca *= 0.5; }",
         " float cir = smoothstep(0.42, 0.78, cn) * smoothstep(0.06, 0.25, d.y) * (1.0 - smoothstep(0.55, 0.95, d.y));",
-        " c = mix(c, vec3(0.95, 0.96, 1.0), cir * 0.55);",
+        " c = mix(c, vec3(0.95, 0.96, 1.0), cir * 0.4);",
+        " c = cumulus(d, c);", // fair-weather Montana cumulus over the Bitterroots
         " gl_FragColor = vec4(c, 1.0);",
         " #include <tonemapping_fragment>",
         " #include <colorspace_fragment>",
@@ -338,6 +341,23 @@ export class World {
   }
 
   private terrainMat!: THREE.MeshStandardMaterial;
+  private pbrTexCache = new Map<PbrKey, THREE.Texture>();
+  /** a shared (round-long) PBR map from public/textures/pbr, configured for seamless world-space tiling */
+  pbrTex(key: PbrKey): THREE.Texture {
+    const hit = this.pbrTexCache.get(key);
+    if (hit) return hit;
+    const t = configurePbrTexture(this.tex(PBR_FILES[key], isColorMap(key), true), key, this.renderer.capabilities.getMaxAnisotropy());
+    this.pbrTexCache.set(key, t);
+    return t;
+  }
+  private pbrU: TerrainPbrUniforms | null = null;
+  private terrainPbr(): TerrainPbrUniforms {
+    if (!this.pbrU) this.pbrU = {
+      uTurfN: { value: this.pbrTex("turfNormal") }, uSandN: { value: this.pbrTex("sandNormal") }, uNatN: { value: this.pbrTex("nativeNormal") },
+      uNatA: { value: this.pbrTex("nativeAlbedo") }, uPbrRA: { value: this.pbrTex("terrainRA") }, uPbrK: { value: 1 }, uNativeK: { value: 1 },
+    };
+    return this.pbrU;
+  }
   private grainTex: THREE.Texture | null = null;
   /** Procedural turf grain blended over the 0.6 m NAIP ortho so the ground stays crisp at address. */
   private addGrain(mat: THREE.Material, strength: number): void {
@@ -356,6 +376,8 @@ export class World {
       this.grainTex = t;
     }
     const grain = this.grainTex;
+    const pbrU = this.terrainPbr();
+    pbrU.uNativeK.value = nativeStrength(this.course.data.hole);
     const mask = this.maskTex;
     const gsdf = this.gSdfTex, gbox = this.gBox;
     const cut = this.cutTex, patchInfo = this.patchInfo;
@@ -378,16 +400,17 @@ export class World {
       sh.uniforms.uTees = { value: tees };
       sh.uniforms.uCut = { value: cut };
       sh.uniforms.uPatch = { value: patchInfo };
+      Object.assign(sh.uniforms, pbrU);
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW; varying vec3 vGN;")
         .replace("#include <project_vertex>", "#include <project_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz; vGN = normalize(mat3(modelMatrix) * objectNormal);");
-      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;\nvarying vec3 vGN;\nuniform sampler2D uGSdf;\nuniform vec4 uGBox;\nuniform vec3 uSun3;\nuniform sampler2D uGrain;\nuniform float uGrainK;\nuniform sampler2D uMask;\nuniform vec2 uMaskTexel;\nuniform vec2 uSunXZ;\nuniform vec4 uTees[3];\nuniform sampler2D uCut;\nuniform vec4 uPatch;\n" + FAIRWAY_GLSL)
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGW;\nvarying vec3 vGN;\nuniform sampler2D uGSdf;\nuniform vec4 uGBox;\nuniform vec3 uSun3;\nuniform sampler2D uGrain;\nuniform float uGrainK;\nuniform sampler2D uMask;\nuniform vec2 uMaskTexel;\nuniform vec2 uSunXZ;\nuniform vec4 uTees[3];\nuniform sampler2D uCut;\nuniform vec4 uPatch;\n" + FAIRWAY_GLSL + "\n" + TERRAIN_PBR_DEFINES + TERRAIN_PBR_PARS + "\n")
         .replace("#include <map_fragment>", [
           "#include <map_fragment>",
           "float gDist = length(vGW - cameraPosition);",
           "float gNear = clamp(1.0 - gDist / 110.0, 0.0, 1.0);",
           "vec4 sm = texture2D(uMask, vMapUv);",
           "float mown = sm.r, sand = sm.g, grn = sm.a;",
-          "float wild = smoothstep(0.62, 0.9, sm.b);",
+          "float wild = smoothstep(0.45, 0.68, sm.b);",
           
           "float isGreen = smoothstep(0.68, 0.9, grn);",
           "float isCollar = smoothstep(0.2, 0.42, grn) * (1.0 - isGreen);",
@@ -549,6 +572,7 @@ export class World {
           "col = mix(col, col * vec3(0.72, 0.68, 0.62), wild * soilP * 0.55);",
           "col = mix(col, col * vec3(0.9, 1.04, 0.8), wild * (1.0 - soilP) * 0.4);",
           // real cart paths: smoother, slightly brighter surface with a soft worn edge
+          TERRAIN_PBR_ALBEDO,
           "diffuseColor.rgb = col;",
         ].join("\n"))
         .replace("#include <roughnessmap_fragment>", [
@@ -558,6 +582,7 @@ export class World {
           "roughnessFactor = mix(roughnessFactor, 0.84, inner);",
           // fairway: light (away-leaning) stripes a touch glossier than dark ones
           "roughnessFactor = mix(roughnessFactor, 0.86 - fLean * 0.06, isFair);",
+          TERRAIN_PBR_ROUGH,
         ].join("\n"))
         .replace("#include <normal_fragment_maps>", [
           "#include <normal_fragment_maps>",
@@ -573,6 +598,7 @@ export class World {
           " gT += rkD * cos(rkPh) * 0.13 * rkF;",
           " gT *= fN;",
           " nW = normalize(nW - vec3(gT.x, 0.0, gT.y));",
+          TERRAIN_PBR_NORMAL,
           " normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);",
           "}",
         ].join("\n"))
@@ -604,7 +630,7 @@ export class World {
       const cl = c.classes[k]!;
       data[k * 4] = cl === 2 || cl === 3 ? 255 : 0;
       data[k * 4 + 1] = cl === 6 ? 255 : 0;
-      data[k * 4 + 2] = cl === 7 || cl === 0 ? 255 : 0;
+      data[k * 4 + 2] = cl === 0 ? 255 : cl === 7 ? 176 : 0; // native high-desert ground 1.0, golden fescue 0.69 (both "wild")
       data[k * 4 + 3] = cl === 4 ? 255 : cl === 5 ? 128 : 0;
     }
     // promote cells inside the mapped green outline to full green
@@ -825,6 +851,7 @@ export class World {
   private treeTime = { value: 0 };
   private shadowTex: THREE.Texture | null = null;
   private buildTrees(): void {
+    this.heroChunks = [];
     const c = this.course;
     const atlas = this.tex("tex/pines.webp", true, true);
     atlas.generateMipmaps = true;
@@ -869,10 +896,15 @@ export class World {
     const all = [...near, ...c.farTrees];
     // per-tree colour families: dark blue-green ponderosa, olive, sun-warmed
     const fam = [[0.86, 0.94, 0.9], [1.0, 1.0, 0.84], [1.08, 1.0, 0.86]];
+    // hero holes: real near ponderosas inside the hole get the sculpted .glb pines once they stream in (cards until then)
+    const hero = HERO_HOLES.has(c.data.hole);
+    const heroSet = new Set(hero ? near : []);
+    const cardSlots: { im: THREE.InstancedMesh; idx: number[] }[] = [];
     for (let v = 0; v < 3; v++) {
       const list = all.filter((t) => Math.floor(hash2(t.x * 1.7, t.z * 0.3) * 3) === v);
       if (!list.length) continue;
       const im = new THREE.InstancedMesh(card(v), mat, list.length);
+      cardSlots.push({ im, idx: list.map((t, i) => (heroSet.has(t) ? i : -1)).filter((i) => i >= 0) });
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), s2 = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color();
       const up = new THREE.Vector3(0, 1, 0), ax = new THREE.Vector3();
       list.forEach((t, i) => {
@@ -891,6 +923,7 @@ export class World {
       im.castShadow = true; // dappled pine shadows on greens / fairways, like the real 18th green
       this.hole.add(im);
     }
+    if (hero) this.loadHeroDressing(c, [...heroSet], cardSlots);
     // grounded canopy: soft contact shadow + pine-straw ring under each real near tree
     if (!this.shadowTex) {
       const cv = document.createElement("canvas"); cv.width = cv.height = 128;
@@ -924,7 +957,39 @@ export class World {
     }
   }
 
+  private heroMats: HeroMaterials | null = null;
+  private heroChunks: HeroChunk[] = [];
+  private teeMarkerGroups: { g: THREE.Group; color: string }[] = [];
+  /** stream in the hero .glb set for this hole: sculpted pines replace their cards, granite boulders, A-frame markers */
+  private loadHeroDressing(c: Course, trees: Course["trees"], cardSlots: { im: THREE.InstancedMesh; idx: number[] }[]): void {
+    const p = loadHeroLib(import.meta.env.BASE_URL).then((lib) => {
+      if (!lib || this.course !== c) return;
+      if (!this.heroMats) this.heroMats = heroMaterials((k) => this.pbrTex(k), this.treeTime);
+      const mats = this.heroMats;
+      this.heroChunks = buildHeroPines(lib, mats, trees);
+      for (const ch of this.heroChunks) for (const im of [...ch.hi, ...ch.lo]) this.hole.add(im);
+      updateHeroLod(this.heroChunks, this.camera.position);
+      const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+      for (const s of cardSlots) { for (const i of s.idx) s.im.setMatrixAt(i, zero); s.im.instanceMatrix.needsUpdate = true; s.im.computeBoundingSphere(); }
+      const spots = boulderSpots(c.data.surface, c.classes, c.trees, 16, c.data.hole);
+      for (const im of buildBoulders(lib, mats, spots, (x, z) => c.heightAt(x, z))) this.hole.add(im);
+      // sculpted Big Sagebrush on the same real placements as the sage cards, swapped in by distance
+      for (const ch of this.vegChunks) {
+        if (ch.kind > 1 || !(ch.mesh as THREE.InstancedMesh).isInstancedMesh) continue;
+        ch.hero = buildHeroSage(lib, mats, ch.mesh as THREE.InstancedMesh, TILE_FILL[ch.kind]!);
+        for (const m of ch.hero) this.hole.add(m);
+      }
+      for (const m of this.teeMarkerGroups) {
+        const a = teeMarker(lib, mats, m.color);
+        a.position.copy(m.g.position); a.rotation.copy(m.g.rotation); a.rotateY(Math.PI / 2); // ridge runs across the line of play
+        m.g.visible = false; this.hole.add(a);
+      }
+    });
+    this.loads.push(p);
+  }
+
   private buildTeeMarkers(): void {
+    this.teeMarkerGroups = [];
     const c = this.course;
     const colors: Record<string, string> = { copper: "#b8693d", gold: "#d9b14a", silver: "#c8ccd2" };
     const bodyMat = new THREE.MeshStandardMaterial({ color: "#141414", roughness: 0.55, metalness: 0.35 });
@@ -942,6 +1007,7 @@ export class World {
         g.position.set(x, c.heightAt(x, z) - 0.01, z);
         g.rotation.y = Math.atan2(dx, dz);
         this.hole.add(g);
+        this.teeMarkerGroups.push({ g, color: colors[t.id] ?? "#ddd" });
       }
     }
     // subtle flush yardage plates on the real centerline: 200 / 150 / 100 yds to the pin (blue / white / red), fairway only
@@ -1323,9 +1389,15 @@ export class World {
       this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); return false;
     });
     this.treeTime.value = this.time;
+    if (this.heroChunks.length) updateHeroLod(this.heroChunks, this.camera.position);
     // vegetation distance LOD: far chunks drop out (the NAIP ortho already carries them at that range)
     const cp = this.camera.position;
-    for (const ch of this.vegChunks) ch.mesh.visible = Math.hypot(ch.cx - cp.x, ch.cz - cp.z) < ch.maxDist + ch.r;
+    for (const ch of this.vegChunks) {
+      const d = Math.hypot(ch.cx - cp.x, ch.cz - cp.z);
+      const heroNear = !!ch.hero && d < SAGE_HERO_DIST;
+      ch.mesh.visible = !heroNear && d < ch.maxDist + ch.r;
+      if (ch.hero) for (const m of ch.hero) m.visible = heroNear;
+    }
     this.turf?.update(cp);
     for (const r of this.ripples) { r.t += dt; r.m.scale.setScalar(0.2 + r.t * 2.4); (r.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 - r.t * 0.55); }
     this.ripples = this.ripples.filter((r) => { if (r.t < 1.5) return true; this.scene.remove(r.m); r.m.geometry.dispose(); (r.m.material as THREE.Material).dispose(); return false; });

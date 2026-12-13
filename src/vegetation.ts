@@ -11,7 +11,7 @@ export type VegKind = 0 | 1 | 2 | 3;
 /** surface classes no plant may ever touch: fairway, tee, green, fringe, bunker, cart path, water */
 export const NO_PLANT = new Set([2, 3, 4, 5, 6, 8, 9]);
 /** visible plant height as a fraction of its atlas tile (tile bottom = ground) */
-const TILE_FILL = [0.62, 0.66, 0.8, 0.86];
+export const TILE_FILL = [0.62, 0.66, 0.8, 0.86];
 /** clearance (m) each kind keeps from any NO_PLANT cell edge (plus its own half-width) */
 export const CLEARANCE = [1.6, 1.6, 2.2, 0.55];
 
@@ -245,7 +245,7 @@ function contactTexture(): THREE.Texture {
   contactTex = t; return t;
 }
 
-export interface VegChunk { mesh: THREE.Object3D; kind: number; cx: number; cz: number; r: number; maxDist: number }
+export interface VegChunk { mesh: THREE.Object3D; kind: number; cx: number; cz: number; r: number; maxDist: number; hero?: THREE.Object3D[] }
 const MAX_DIST = [560, 560, 640, 300];
 const TINTS: [number, number, number][][] = [
   [[1.04, 1.0, 0.84], [1.1, 1.03, 0.8], [0.98, 1.0, 0.86]],      // sage: neutral / sun-warmed / cool silver (offsets the blue sky fill)
