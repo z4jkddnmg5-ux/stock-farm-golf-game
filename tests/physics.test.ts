@@ -123,9 +123,9 @@ describe("club auto-selection", () => {
   it("picks the right stick", () => {
     expect(autoSelectClub(372 * YD, "tee", -16)).toBe("D");
     expect(autoSelectClub(150 * YD, "fairway")).toBe("9i");
-    expect(autoSelectClub(185 * YD, "fairway")).toBe("5i");
+    expect(autoSelectClub(185 * YD, "fairway")).toBe("6i");
     expect(autoSelectClub(245 * YD, "fairway")).toBe("3W");
-    expect(autoSelectClub(40 * YD, "rough")).toBe("SW");
+    expect(autoSelectClub(40 * YD, "rough")).toBe("LW");
     expect(autoSelectClub(20, "bunker")).toBe("SW");
     expect(autoSelectClub(9, "green")).toBe("P");
     expect(autoSelectClub(8, "fringe")).toBe("P");

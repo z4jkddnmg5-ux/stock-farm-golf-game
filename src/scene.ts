@@ -62,6 +62,8 @@ export class World {
   readonly ball: THREE.Mesh;
   private ballGlow: THREE.Mesh;
   private flag = new THREE.Group();
+  private cupMesh: THREE.Mesh | null = null;
+  private flagHidden = false;
   private cloth!: THREE.Mesh;
   private clothBase!: Float32Array;
   private flagPull = 0;
@@ -1062,6 +1064,7 @@ export class World {
     cup.lookAt(p.x + n.x, p.y + 0.012 + n.y, p.z + n.z);
     cup.renderOrder = 2;
     this.hole.add(cup);
+    this.cupMesh = cup;
     const burgundy = new THREE.MeshStandardMaterial({ color: "#f1efe8", roughness: 0.35, metalness: 0.05, transparent: true });
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.3, 10), burgundy);
     pole.position.y = 1.15; pole.castShadow = true;
@@ -1190,6 +1193,47 @@ export class World {
   /** wind (m/s, world x/z it blows toward) drives the flag direction and flutter */
   setWind(x: number, z: number): void { this.wind.set(x, z); this.vegWind.value.set(x, z); }
   setFlagPulled(pulled: boolean): void { this.flagPullTarget = pulled ? 1 : 0; }
+  /** the cup + flag follow course.pin (practice green cup changes); hidden = no flag stick or cup (driving range) */
+  syncPin(hidden = false): void {
+    const c = this.course, p = c.pin;
+    this.flagHidden = hidden;
+    if (this.cupMesh) {
+      const n = c.normalAt(p.x, p.z);
+      this.cupMesh.visible = !hidden;
+      this.cupMesh.position.set(p.x, p.y + 0.012, p.z);
+      this.cupMesh.lookAt(p.x + n.x, p.y + 0.012 + n.y, p.z + n.z);
+    }
+    this.flag.position.set(p.x, p.y, p.z);
+    this.puttB.value.set(p.x, p.z);
+  }
+  /** Driving range dressing on the real yardage markers + target greens: tall range flags with brass yardage plates. */
+  setRangeFlags(list: { x: number; z: number; yd: number; green?: boolean }[]): void {
+    const c = this.course;
+    const poleM = new THREE.MeshStandardMaterial({ color: "#f1efe8", roughness: 0.4 });
+    const cols = ["#c8202c", "#f4f1ea", "#2f5fb0", "#d9b14a", "#1f6b46", "#b8693d", "#7a2a3a", "#2b2a24"];
+    list.forEach((t, i) => {
+      if (!c.inBounds(t.x, t.z)) return;
+      const g = new THREE.Group();
+      const h = t.green ? 2.3 : 3.2;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, h, 8), poleM);
+      pole.position.y = h / 2; pole.castShadow = true;
+      const cv = document.createElement("canvas"); cv.width = 256; cv.height = 160;
+      const x = cv.getContext("2d")!;
+      x.fillStyle = cols[i % cols.length]!; x.fillRect(0, 0, 256, 160);
+      for (let y = 0; y < 160; y += 2) { x.fillStyle = "rgba(0,0,0," + (y % 4 ? 0.03 : 0.07) + ")"; x.fillRect(0, y, 256, 1); }
+      const light = (cols[i % cols.length] === "#f4f1ea" || cols[i % cols.length] === "#d9b14a");
+      x.fillStyle = light ? "#1b2a22" : "#f6f1e4"; x.font = "bold 92px Georgia, serif"; x.textAlign = "center"; x.textBaseline = "middle";
+      x.fillText(String(t.yd), 128, 86);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+      const fg = new THREE.PlaneGeometry(1.15, 0.72);
+      const cloth = new THREE.Mesh(fg, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, side: THREE.DoubleSide }));
+      cloth.position.set(0.6, h - 0.4, 0); cloth.castShadow = true;
+      g.add(pole, cloth);
+      g.position.set(t.x, c.heightAt(t.x, t.z) - 0.02, t.z);
+      // cloth faces back up the range toward the tee line (the tee is the frame origin, the range plays toward -z)
+      this.hole.add(g);
+    });
+  }
   private puttA = { value: new THREE.Vector2() };
   private puttB = { value: new THREE.Vector2() };
   /** the Stimp-11 read grid highlights the corridor between ball and cup */
@@ -1363,7 +1407,8 @@ export class World {
     this.flag.rotation.z = Math.sin(this.time * 1.3) * 0.012 * (1 - this.flagPull);
     this.flag.position.y = this.course.pin.y + this.flagPull * 3.2;
     this.flag.position.x = this.course.pin.x + this.flagPull * 1.2;
-    this.flag.visible = this.flagPull < 0.97;
+    this.flag.position.z = this.course.pin.z;
+    this.flag.visible = this.flagPull < 0.97 && !this.flagHidden;
     this.flag.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m && "opacity" in m) { m.opacity = 1 - this.flagPull; } });
     // green read grid
     this.greenGridVisible += (this.greenGridTarget - this.greenGridVisible) * (1 - Math.exp(-dt * 4));

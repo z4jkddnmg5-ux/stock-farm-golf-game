@@ -155,3 +155,40 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 .pick.on { box-shadow: 0 0 0 2px var(--brass2) inset; }
 .pick.done { background: rgba(120,170,90,0.16); }
 .pick:active { transform: scale(0.96); }
+
+/* ---- game modes: practice facilities hide stroke-play-only controls ---- */
+#btn-band { display: none; }
+body[data-mode="putting"] #btn-band { display: flex; }
+body[data-mode="range"] #btn-holes2, body[data-mode="putting"] #btn-holes2,
+body[data-mode="range"] #btn-mull, body[data-mode="putting"] #btn-mull,
+body[data-mode="range"] #btn-restart, body[data-mode="putting"] #btn-restart { display: none; }
+body[data-mode="range"] .hole .caret, body[data-mode="putting"] .hole .caret { display: none; }
+#btn-band span { font-size: 8px; letter-spacing: 0.02em; white-space: nowrap; }
+#start small { display: block; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; letter-spacing: 0.06em; opacity: 0.8; text-transform: none; margin-top: 2px; }
+/* launch-monitor card (driving range) */
+#shotcard { position: absolute; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 132px); width: min(330px, calc(100vw - 92px)); background: var(--glass); border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px 9px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 6px 24px rgba(0,0,0,0.3); pointer-events: none; animation: pop 0.25s ease-out; }
+#shotcard header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+#shotcard header b { font-family: Cinzel, Georgia, serif; font-size: 15px; color: var(--brass2); letter-spacing: 0.04em; }
+#shotcard header span { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.7; }
+#shotcard .sc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 8px; }
+#shotcard .sc-grid small { display: block; font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.7; }
+#shotcard .sc-grid b { font-size: 17px; font-variant-numeric: tabular-nums; }
+#shotcard .sc-grid b i { font-style: normal; font-size: 10px; opacity: 0.7; margin-left: 2px; }
+#shotcard footer { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 10.5px; opacity: 0.85; }
+/* about */
+.link { background: none; border: 0; color: var(--brass2); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; margin-top: 10px; opacity: 0.85; cursor: pointer; }
+.about-card .about-body { font-size: 13px; line-height: 1.55; opacity: 0.9; margin: 6px 0 10px; text-align: center; }
+.about-card .credits { list-style: none; padding: 0; margin: 0 0 14px; font-size: 11.5px; line-height: 1.5; opacity: 0.85; }
+.about-card .credits li { padding: 5px 0; border-top: 1px solid var(--line); }
+
+/* ---- main menu: choose your golfer ---- */
+.golfer-pick { margin: 2px 0 12px; }
+.gp-label { display: block; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--brass2); margin-bottom: 6px; }
+.gp-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+.gp-row.solo { grid-template-columns: minmax(0, 260px); justify-content: center; }
+.gp-card { display: grid; grid-template-columns: 34px 1fr; grid-template-rows: auto auto; column-gap: 9px; align-items: center; text-align: left; padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,0.06); border: 1px solid var(--line); color: var(--cream); }
+.gp-card .gp-crest { grid-row: 1 / 3; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-family: Cinzel, Georgia, serif; font-weight: 700; font-size: 13px; color: var(--pine); background: linear-gradient(160deg, var(--brass2), var(--brass)); box-shadow: 0 0 0 1px rgba(255,255,255,0.25) inset; }
+.gp-card b { font-family: Cinzel, Georgia, serif; font-size: 14px; letter-spacing: 0.02em; color: #fff; line-height: 1.15; }
+.gp-card small { font-size: 10px; letter-spacing: 0.06em; opacity: 0.75; }
+.gp-card.on { border-color: var(--brass2); background: rgba(201,164,92,0.22); box-shadow: 0 0 0 1px var(--brass2) inset; }
+.gp-card:active { transform: scale(0.97); }

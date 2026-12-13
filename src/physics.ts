@@ -11,7 +11,7 @@ export interface CourseLike {
   pin: V3;
 }
 
-export type ClubId = "D" | "3W" | "5i" | "7i" | "9i" | "PW" | "SW" | "P";
+export type ClubId = "D" | "3W" | "5W" | "4i" | "5i" | "6i" | "7i" | "8i" | "9i" | "PW" | "GW" | "SW" | "LW" | "P";
 export interface Club { id: ClubId; name: string; carryYd: number; launchDeg: number; spinRpm: number; speed: number }
 export const YD = 0.9144;
 export const G = 9.81;
@@ -22,17 +22,27 @@ export const PUTT_MAX = 5.6; // m/s at 100 % (about 31 m on a Stimp-11 flat gree
 const RHO = 1.09; // Hamilton MT sits ~1,250 m up: thinner air
 const AREA = Math.PI * 0.02135 * 0.02135;
 const MASS = 0.04593;
-const KD = (0.5 * RHO * 0.24 * AREA) / MASS;
+const KD0 = (0.5 * RHO * AREA) / MASS;
+export const BITE_GREEN = 10000;
+export const BITE_TURF = 18000;
 const KL0 = (0.5 * RHO * AREA) / MASS;
 
+/** A full 14-club bag. Stock carries are a strong amateur / club pro at sea level; launch + spin follow TrackMan tour-average
+ *  windows (driver ~11 deg / 2,700 rpm ... lob wedge ~32 deg / 10,500 rpm). Ball speeds are calibrated so carries match. */
 export const CLUBS: Club[] = [
-  { id: "D", name: "Driver", carryYd: 265, launchDeg: 12, spinRpm: 2600, speed: 0 },
-  { id: "3W", name: "3-Wood", carryYd: 230, launchDeg: 13, spinRpm: 3400, speed: 0 },
-  { id: "5i", name: "5-Iron", carryYd: 190, launchDeg: 16, spinRpm: 5200, speed: 0 },
-  { id: "7i", name: "7-Iron", carryYd: 165, launchDeg: 20, spinRpm: 6800, speed: 0 },
-  { id: "9i", name: "9-Iron", carryYd: 140, launchDeg: 25, spinRpm: 8200, speed: 0 },
-  { id: "PW", name: "PW", carryYd: 120, launchDeg: 28, spinRpm: 9000, speed: 0 },
-  { id: "SW", name: "SW", carryYd: 85, launchDeg: 33, spinRpm: 9800, speed: 0 },
+  { id: "D", name: "Driver", carryYd: 265, launchDeg: 11.2, spinRpm: 2700, speed: 0 },
+  { id: "3W", name: "3-Wood", carryYd: 238, launchDeg: 10.2, spinRpm: 3650, speed: 0 },
+  { id: "5W", name: "5-Wood", carryYd: 222, launchDeg: 11.2, spinRpm: 4350, speed: 0 },
+  { id: "4i", name: "4-Iron", carryYd: 205, launchDeg: 11.6, spinRpm: 4800, speed: 0 },
+  { id: "5i", name: "5-Iron", carryYd: 193, launchDeg: 12.4, spinRpm: 5350, speed: 0 },
+  { id: "6i", name: "6-Iron", carryYd: 181, launchDeg: 14.2, spinRpm: 6230, speed: 0 },
+  { id: "7i", name: "7-Iron", carryYd: 169, launchDeg: 16.3, spinRpm: 7100, speed: 0 },
+  { id: "8i", name: "8-Iron", carryYd: 157, launchDeg: 18.1, spinRpm: 8000, speed: 0 },
+  { id: "9i", name: "9-Iron", carryYd: 144, launchDeg: 20.4, spinRpm: 8650, speed: 0 },
+  { id: "PW", name: "PW", carryYd: 131, launchDeg: 24.2, spinRpm: 9300, speed: 0 },
+  { id: "GW", name: "Gap Wedge", carryYd: 116, launchDeg: 26.5, spinRpm: 9700, speed: 0 },
+  { id: "SW", name: "Sand Wedge", carryYd: 98, launchDeg: 29.5, spinRpm: 10100, speed: 0 },
+  { id: "LW", name: "Lob Wedge", carryYd: 78, launchDeg: 32.5, spinRpm: 10500, speed: 0 },
   { id: "P", name: "Putter", carryYd: 0, launchDeg: 0, spinRpm: 0, speed: PUTT_MAX },
 ];
 export const club = (id: ClubId): Club => CLUBS.find((c) => c.id === id)!;
@@ -70,9 +80,18 @@ export interface ShotResult {
   carry: number;
   total: number;
   duration: number;
+  /** launch monitor numbers */
+  ballSpeed: number; launchDeg: number; spinRpm: number; apex: number; descentDeg: number;
+  /** metres right (+) / left (-) of the aim line where the ball finished */
+  offline: number;
 }
 export interface SimOptions { seed?: number; noTrees?: boolean; noCup?: boolean; maxTime?: number; stopAtLanding?: boolean }
 
+/** Wind speed vs height above the launch point (log profile over mown turf, z0 = 3 cm), 1.0 at the 10 m reference height. */
+export function windProfile(h: number): number {
+  const z = Math.max(0.5, h + 1.5);
+  return Math.max(0.35, Math.min(1.35, Math.log(z / 0.03) / Math.log(10 / 0.03)));
+}
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
   return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
@@ -123,6 +142,7 @@ export function simulateShot(course: CourseLike, start: V3, input: LaunchInput, 
   let lastDry: V3 = { ...start };
   let nextSample = 1 / 60;
   let lipped = 0;
+  let apex = 0, descent = 0;
   const wind = input.wind;
 
   const rest = (surf: Surface) => { events.push({ t, type: "rest", surface: surf, p: { ...p } }); };
@@ -160,21 +180,26 @@ export function simulateShot(course: CourseLike, start: V3, input: LaunchInput, 
     t += dt;
     const px = p.x, pz = p.z;
     if (!rolling) {
-      const rx = v.x - wind.x, ry = v.y, rz = v.z - wind.z;
+      const wk = windProfile(p.y - start.y);
+      const rx = v.x - wind.x * wk, ry = v.y, rz = v.z - wind.z * wk;
       const sp = Math.hypot(rx, ry, rz) || 1e-6;
       // spin axis: horizontal, perpendicular to travel, tilted for curve
       const hl = Math.hypot(v.x, v.z) || 1;
       const right = { x: -v.z / hl, y: 0, z: v.x / hl };
       const ax = { x: right.x * Math.cos(st.tilt), y: Math.sin(st.tilt), z: right.z * Math.cos(st.tilt) };
-      const cl = 0.11 + Math.min(0.2, (spin / 10000) * 0.17);
+      // lift + drag from the spin ratio S = r*omega / v (Smits & Smith wind-tunnel fit): a tailwind lowers the airspeed but raises S
+      const S = Math.min(0.6, (spin * 0.10472 * 0.02135) / sp);
+      const cl = Math.min(0.4, 0.6 * Math.pow(Math.max(0.02, S), 0.4));
+      const kd = KD0 * (0.24 + 0.18 * S);
       // Magnus: a = KL * |v| * (axis x v)
       const mx = ax.y * rz - ax.z * ry, my = ax.z * rx - ax.x * rz, mz = ax.x * ry - ax.y * rx;
       const kl = KL0 * cl * sp;
-      v.x += (-KD * sp * rx + kl * mx) * dt;
-      v.y += (-KD * sp * ry + kl * my - G) * dt;
-      v.z += (-KD * sp * rz + kl * mz) * dt;
+      v.x += (-kd * sp * rx + kl * mx) * dt;
+      v.y += (-kd * sp * ry + kl * my - G) * dt;
+      v.z += (-kd * sp * rz + kl * mz) * dt;
       spin *= 1 - dt / 9;
       p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt;
+      if (!landed) apex = Math.max(apex, p.y - start.y);
 
       if (!course.inBounds(p.x, p.z)) {
         penalty = "ob"; events.push({ t, type: "ob", p: { ...p } }); break;
@@ -212,6 +237,7 @@ export function simulateShot(course: CourseLike, start: V3, input: LaunchInput, 
         const surf = course.surfaceAt(p.x, p.z);
         if (!landed) {
           landed = true; carry = Math.hypot(p.x - start.x, p.z - start.z);
+          descent = (Math.atan2(-v.y, Math.hypot(v.x, v.z)) * 180) / Math.PI;
           events.push({ t, type: "land", surface: surf, p: { ...p } });
           if (opt.stopAtLanding) break;
         } else events.push({ t, type: "bounce", surface: surf, p: { ...p } });
@@ -222,8 +248,11 @@ export function simulateShot(course: CourseLike, start: V3, input: LaunchInput, 
         const vn = v.x * n.x + v.y * n.y + v.z * n.z;
         const sp = SURF[surf];
         // backspin bites on soft turf: wedges check up on the green
-        const bite = surf === "green" || surf === "fringe" ? Math.min(0.42, spin / 26000) : Math.min(0.2, spin / 50000);
-        const keep = Math.max(0.08, sp.keep - bite);
+        // backspin + a steep descent kill the release: wedges stop near their pitch mark, a driver still chases on
+        const vh = Math.hypot(v.x, v.z), steep = (-v.y / Math.max(1e-6, Math.hypot(vh, v.y))) ** 2; // sin^2 of the landing angle
+        const soft = surf === "green" || surf === "fringe";
+        const bite = soft ? spin / BITE_GREEN + 0.25 * steep : spin / BITE_TURF + 0.12 * steep;
+        const keep = Math.max(soft ? 0.05 : 0.1, sp.keep - bite);
         const tx = v.x - vn * n.x, ty = v.y - vn * n.y, tz = v.z - vn * n.z;
         v.x = tx * keep - vn * n.x * sp.restitution;
         v.y = ty * keep - vn * n.y * sp.restitution;
@@ -253,9 +282,11 @@ export function simulateShot(course: CourseLike, start: V3, input: LaunchInput, 
         if (gt <= Math.max(fr * 1.6, 0.8)) { v.x = v.y = v.z = 0; rest(surf); break; }
       }
       const inv = sp > 1e-6 ? 1 / sp : 0;
-      v.x += (gx - fr * v.x * inv) * dt;
-      v.y += (gy - fr * v.y * inv) * dt;
-      v.z += (gz - fr * v.z * inv) * dt;
+      // grass drag above putting pace: a fast-released full shot loses speed quicker than the Stimp-calibrated rolling friction alone
+      const fr2 = fr + (sp > 6 ? 0.35 * (sp - 6) : 0);
+      v.x += (gx - fr2 * v.x * inv) * dt;
+      v.y += (gy - fr2 * v.y * inv) * dt;
+      v.z += (gz - fr2 * v.z * inv) * dt;
       p.x += v.x * dt; p.z += v.z * dt;
       if (!course.inBounds(p.x, p.z)) { penalty = "ob"; events.push({ t, type: "ob", p: { ...p } }); break; }
       p.y = course.heightAt(p.x, p.z);
@@ -279,7 +310,13 @@ export function simulateShot(course: CourseLike, start: V3, input: LaunchInput, 
   } else if (penalty === "ob") final = { ...start };
   const finalSurface = penalty === "ob" ? course.surfaceAt(start.x, start.z) : course.surfaceAt(final.x, final.z);
   if (!landed) carry = Math.hypot(p.x - start.x, p.z - start.z);
-  return { path, events, final, finalSurface, holed, penalty, carry, total: Math.hypot(p.x - start.x, p.z - start.z), duration: t };
+  const sv = Math.hypot(st.v.x, st.v.y, st.v.z);
+  const ad = aimDir(input.yaw);
+  return {
+    path, events, final, finalSurface, holed, penalty, carry, total: Math.hypot(p.x - start.x, p.z - start.z), duration: t,
+    ballSpeed: sv, launchDeg: (Math.asin(Math.min(1, st.v.y / (sv || 1))) * 180) / Math.PI, spinRpm: st.spin, apex, descentDeg: descent,
+    offline: (p.x - start.x) * -ad.z + (p.z - start.z) * ad.x,
+  };
 }
 
 /** A flat fairway, used to calibrate club speeds so carries match the card. */
