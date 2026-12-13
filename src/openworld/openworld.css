@@ -27,8 +27,8 @@ body.ow-on #hud, body.ow-on #side, body.ow-on #controls, body.ow-on #toast, body
 #ow-tennis b { display: block; font-family: Cinzel, Georgia, serif; font-size: 18px; }
 #ow-tennis span { display: block; font-size: 13px; color: var(--brass2); }
 #ow-tennis em { display: block; font-style: normal; font-size: 12px; opacity: 0.85; margin-top: 2px; }
-#ow-toast { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); background: var(--glass); border: 1px solid var(--line); border-radius: 16px; padding: 10px 20px; text-align: center; backdrop-filter: blur(6px); max-width: 86vw; }
-#ow-toast b { display: block; font-family: Cinzel, Georgia, serif; font-size: 20px; }
+#ow-toast { position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 78px); transform: translateX(-50%); animation: owtoast 0.28s ease-out; pointer-events: none; background: var(--glass); border: 1px solid var(--line); border-radius: 16px; padding: 10px 20px; text-align: center; backdrop-filter: blur(6px); max-width: 86vw; }
+#ow-toast b { display: block; font-family: Cinzel, Georgia, serif; font-size: 17px; }
 #ow-toast small { display: block; font-size: 12px; opacity: 0.85; margin-top: 2px; }
 #ow-toast.gold b { color: var(--brass2); }
 #ow-fade { position: absolute; inset: 0; background: #0b1610; opacity: 0; transition: opacity 0.4s; pointer-events: none; }
@@ -50,3 +50,11 @@ body.ow-on #hud, body.ow-on #side, body.ow-on #controls, body.ow-on #toast, body
 .ow-drink small { font-size: 11px; opacity: 0.8; }
 #btn-explore svg { color: var(--copper2); }
 .cta.explore { margin-top: 8px; background: linear-gradient(180deg, var(--copper2), var(--copper)); }
+
+@keyframes owtoast { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+#ow-speedo { position: absolute; right: 22px; bottom: calc(env(safe-area-inset-bottom) + 26px); width: 132px; padding: 10px 14px 12px; border-radius: 18px; background: rgba(12,24,17,0.62); border: 1px solid var(--line); backdrop-filter: blur(6px); color: var(--cream); text-align: right; pointer-events: none; font-variant-numeric: tabular-nums; }
+#ow-speedo b { font-family: Cinzel, Georgia, serif; font-size: 38px; line-height: 1; }
+#ow-speedo small { margin-left: 6px; font-size: 11px; letter-spacing: 0.14em; opacity: 0.8; }
+#ow-speedo i { display: block; height: 4px; margin-top: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--brass), var(--copper2)); width: 0; transition: width 0.12s linear; }
+#ow-speedo em { display: block; margin-top: 5px; font-style: normal; font-size: 10px; letter-spacing: 0.16em; opacity: 0.75; }
+#ow-fade { transition: opacity 0.45s ease-in-out; }

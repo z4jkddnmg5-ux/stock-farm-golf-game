@@ -188,8 +188,31 @@ export class RoadCorridor {
     }
     return best;
   }
+  private grid: Map<number, number[]> | null = null;
+  /** nearest road segment within maxDist (spatial hash, 32 m cells); dist = Infinity when the road is farther */
+  near(e: number, n: number, maxDist = 30): { dist: number; along: number } {
+    if (!this.grid) {
+      const g = new Map<number, number[]>();
+      for (let i = 1; i < this.pts.length; i++) {
+        const a = this.pts[i - 1]!, b = this.pts[i]!;
+        const e0 = Math.floor((Math.min(a[0], b[0]) - 32) / 32), e1 = Math.floor((Math.max(a[0], b[0]) + 32) / 32);
+        const n0 = Math.floor((Math.min(a[1], b[1]) - 32) / 32), n1 = Math.floor((Math.max(a[1], b[1]) + 32) / 32);
+        for (let x = e0; x <= e1; x++) for (let y = n0; y <= n1; y++) { const k = x * 100003 + y; let l = g.get(k); if (!l) g.set(k, (l = [])); l.push(i); }
+      }
+      this.grid = g;
+    }
+    const l = this.grid.get(Math.floor(e / 32) * 100003 + Math.floor(n / 32));
+    let best = { dist: Infinity, along: 0 };
+    if (!l) return best;
+    for (const i of l) {
+      const { d, t } = segDist(this.pts[i - 1]!, this.pts[i]!, e, n);
+      if (d < best.dist && d <= maxDist) best = { dist: d, along: this.cum[i - 1]! + t * (this.cum[i]! - this.cum[i - 1]!) };
+    }
+    return best;
+  }
   onRoad(e: number, n: number, shoulder = 1): boolean {
-    const p = this.project(e, n);
+    const p = this.near(e, n, 30);
+    if (p.dist === Infinity) return false;
     return p.dist <= this.widthAt(p.along) / 2 + shoulder;
   }
   /** turns along the route (deg change between legs, + = right turn) larger than minDeg */
@@ -316,7 +339,7 @@ export function buildGroundIndex(d: WorldData, road: RoadCorridor): GroundIndex 
   const inB = (b: { eMin: number; eMax: number; nMin: number; nMax: number }, e: number, n: number, m = 0) => e >= b.eMin - m && e <= b.eMax + m && n >= b.nMin - m && n <= b.nMax + m;
   return {
     classify(e, n) {
-      const p = road.project(e, n);
+      const p = road.near(e, n, 30);
       if (p.dist <= road.widthAt(p.along) / 2 + 0.6) return road.surfaceAt(p.along) === "gravel" ? "gravel" : "road";
       if (pointInPoly(d.parking.poly, e, n)) return "road";
       for (const c of paths) {

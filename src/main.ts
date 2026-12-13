@@ -239,6 +239,8 @@ async function boot(): Promise<void> {
   const loop = (now: number) => {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (ow && ow.active) { ow.update(dt); ow.render(); requestAnimationFrame(loop); return; }
+    // while the open world streams in, the loading card covers the canvas: don't burn the main thread / GPU on golf frames
+    if (owLoading && !ow) { requestAnimationFrame(loop); return; }
     tick(dt);
     world.update(dt);
     world.render();

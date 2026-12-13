@@ -8,14 +8,39 @@ import { CUMULUS_GLSL, buildSkyEnvironment, ENV_INTENSITY } from "../sky-ibl";
 import type { SharedTerrain } from "../course";
 import { Heightfield, RoadCorridor, Terrain, i16FromBuffer, pointInPoly, polyBounds, segDist, headingVec, buildGroundIndex, type EN, type GroundIndex, type OwBuilding, type WorldData } from "./data";
 import * as T from "./textures";
+import { groundUniforms, groundMaterial, GROUND_PBR, type OwGroundUniforms } from "./terrain-shader";
+import { roadMaterial, type RoadUniforms } from "./road-shader";
+import { waterGeometry, waterMaterial } from "./water";
+import { OwForest, makeTrees, pbrLib, bakeTreeShadows, hash2, type OwTree } from "./foliage";
+import { GrassCarpet, GrassCode, CodeRaster, grassSpec } from "./grass";
+import { HeroLoader } from "./hero-loader";
+import { buildHorseFarm, horseFarmLayout, inRect, type HorseFarm, type HorseFarmLayout } from "./horse-farm";
+import { Collider } from "./collision";
+import { buildPoolClub, poolLayout, type PoolClub, type PoolLayout } from "./pool";
+import { loadHeroLib, type HeroLib } from "../hero-assets";
+import { renderQuality } from "../render-quality";
+import type { PbrKey } from "../pbr";
 
-export interface OwLoaded { data: WorldData; terrain: Terrain; road: RoadCorridor }
+/** 1 m/px ground-class splat (course surfaces + OSM meadows) for the terrain shader and the CPU grass / sage classifier */
+export interface OwSplat { eMin: number; nMin: number; w: number; h: number; imgA: HTMLImageElement; imgB: HTMLImageElement; pa: Uint8ClampedArray; pb: Uint8ClampedArray }
+export interface OwLoaded { data: WorldData; terrain: Terrain; road: RoadCorridor; splat?: OwSplat | null }
+async function loadSplat(base: string): Promise<OwSplat | null> {
+  if (typeof document === "undefined") return null;
+  const r = await fetch(base + "openworld/splat.json"); if (!r.ok) return null;
+  const meta = (await r.json()) as { eMin: number; eMax: number; nMin: number; nMax: number; mpp: number; a: string; b: string };
+  const img = (f: string) => new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = base + "openworld/" + f.replace(/^.*\//, ""); });
+  const [imgA, imgB] = await Promise.all([img(meta.a), img(meta.b)]);
+  const w = imgA.width, h = imgA.height;
+  const px = (im: HTMLImageElement) => { const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const g = cv.getContext("2d", { willReadFrequently: true })!; g.drawImage(im, 0, 0); return g.getImageData(0, 0, w, h).data; };
+  return { eMin: meta.eMin, nMin: meta.nMin, w: meta.eMax - meta.eMin, h: meta.nMax - meta.nMin, imgA, imgB, pa: px(imgA), pb: px(imgB) };
+}
 export async function loadOpenWorld(base: string): Promise<OwLoaded> {
   const get = async (p: string) => { const r = await fetch(base + p); if (!r.ok) throw new Error(p + " " + r.status); return r; };
   const data = (await (await get("openworld/world.json")).json()) as WorldData;
   const [pb, cb] = await Promise.all([get(data.assets.propertyDem.file).then((r) => r.arrayBuffer()), get(data.assets.corridorDem.file).then((r) => r.arrayBuffer())]);
   const terrain = new Terrain(new Heightfield(data.assets.propertyDem, i16FromBuffer(pb)), new Heightfield(data.assets.corridorDem, i16FromBuffer(cb)));
-  return { data, terrain, road: new RoadCorridor(data.road) };
+  const splat = await loadSplat(base).catch((e) => { console.warn("open-world splat unavailable", e); return null; });
+  return { data, terrain, road: new RoadCorridor(data.road), splat };
 }
 
 const FOG = new THREE.Color("#b9cbd6");
@@ -29,15 +54,45 @@ export class OwScene {
   readonly data: WorldData; readonly terrain: Terrain; readonly road: RoadCorridor; readonly ground: GroundIndex;
   readonly poolY: number; readonly poolFloor: number;
   private platforms: Platform[] = [];
-  private blockers: { poly: EN[]; b: ReturnType<typeof polyBounds> }[] = [];
+  private blockers: { poly: EN[]; b: ReturnType<typeof polyBounds>; tag?: string; off?: boolean }[] = [];
   private waterTex: THREE.Texture | null = null;
   private poolMat: THREE.MeshStandardMaterial | null = null;
   private flags: THREE.Mesh[] = [];
   readonly ready: Promise<void>;
   readonly bridge: { a0: number; a1: number; y0: number; y1: number };
-  stats = { trees: 0, sage: 0, buildings: 0, fencePosts: 0 };
+  stats = { trees: 0, sage: 0, buildings: 0, fencePosts: 0, boulders: 0, heroPines: 0 };
+  readonly col = new Collider();
+  /** construction cost per build phase (ms) for the perf HUD / harness */
+  readonly timings: Record<string, number> = {};
+  readonly loader: HeroLoader;
+  readonly mobile: boolean;
+  readonly time = { value: 0 };
+  readonly gu: OwGroundUniforms;
+  private ru: RoadUniforms;
+  private pbr: (k: PbrKey) => THREE.Texture;
+  readonly poolL: PoolLayout; readonly horseL: HorseFarmLayout;
+  poolClub!: PoolClub; horse!: HorseFarm; forest!: OwForest; grass: GrassCarpet | null = null;
+  private splat: OwSplat | null;
+  private waterMeshes: THREE.Mesh[] = [];
+  private poolBox = { eMin: 0, eMax: 0, nMin: 0, nMax: 0 };
   constructor(L: OwLoaded, private renderer: THREE.WebGLRenderer, private shared: SharedTerrain | null, private base: string) {
-    this.data = L.data; this.terrain = L.terrain; this.road = L.road;
+    this.data = L.data; this.terrain = L.terrain; this.road = L.road; this.splat = L.splat ?? null;
+    this.mobile = typeof window !== "undefined" ? renderQuality(window.innerWidth, window.innerHeight).mobile : false;
+    this.loader = new HeroLoader(base);
+    this.pbr = pbrLib(base, renderer);
+    this.gu = groundUniforms();
+    for (const k of Object.keys(GROUND_PBR) as (keyof typeof GROUND_PBR)[]) this.gu[k].value = this.pbr(GROUND_PBR[k]);
+    this.gu.uOwTime = this.time;
+    this.ru = { uNatN: this.gu.uNatN, uSandN: this.gu.uSandN, uNatA: this.gu.uNatA };
+    if (this.splat) {
+      const mk = (im: HTMLImageElement) => { const t = new THREE.Texture(im); t.colorSpace = THREE.NoColorSpace; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; };
+      this.gu.uSplatA.value = mk(this.splat.imgA); this.gu.uSplatB.value = mk(this.splat.imgB);
+      this.gu.uSplatBox.value.set(this.splat.eMin, this.splat.nMin, this.splat.w, this.splat.h);
+    }
+    this.poolL = poolLayout(this.data);
+    { const d = this.poolL.deck; let a = Infinity, b = -Infinity, c = Infinity, e = -Infinity; for (const [x, y] of d) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, y); e = Math.max(e, y); } this.poolBox = { eMin: a, eMax: b, nMin: c, nMax: e }; }
+    this.horseL = horseFarmLayout(this.data.road.entrance);
+    const ar = this.horseL.arena; this.gu.uArena.value.set(ar.c[0], ar.c[1], ar.ang, 0); this.gu.uArenaHalf.value.set(ar.hl, ar.hw);
     this.ground = buildGroundIndex(this.data, this.road);
     this.poolY = this.data.pool.main.y; this.poolFloor = this.poolY - 1.6;
     const ba = this.data.road.bridge.along;
@@ -58,22 +113,46 @@ export class OwScene {
     this.scene.environment = buildSkyEnvironment(renderer, sky);
     this.scene.environmentIntensity = ENV_INTENSITY;
     const loads: Promise<unknown>[] = [];
+    let tm = performance.now();
+    const mark = (k: string) => { const t = performance.now(); this.timings[k] = Math.round(t - tm); tm = t; };
     loads.push(this.buildTerrain());
+    mark("buildTerrain");
     this.buildFar();
+    mark("buildFar");
     this.buildRoad();
+    mark("buildRoad");
     this.buildCartPaths();
+    mark("buildCartPaths");
     this.buildWater();
+    mark("buildWater");
     this.buildHoles();
+    mark("buildHoles");
     this.buildBuildings();
+    mark("buildBuildings");
     this.buildClubhouseEntry();
+    mark("buildClubhouseEntry");
     this.buildPool();
+    mark("buildPool");
     this.buildTennis();
+    mark("buildTennis");
     this.buildParking();
+    mark("buildParking");
     this.buildRange();
-    this.buildTrees(); // after decks / courts / lot exist so landscaping lidar returns on hardscape are dropped
+    mark("buildRange");
+    this.buildHorseFarm();
+    mark("buildHorseFarm");
+    loads.push(this.buildTrees()); // after decks / courts / lot exist so landscaping lidar returns on hardscape are dropped
+    mark("buildTrees");
     this.buildFences();
+    mark("buildFences");
     this.buildEntranceSign();
-    this.batchStatic(new Set<THREE.Object3D>(this.flags));
+    mark("buildEntranceSign");
+    this.buildGrass();
+    mark("buildGrass");
+    void this.heroPines();
+    const skip = new Set<THREE.Object3D>([...this.flags, ...this.waterMeshes, this.poolClub.group, this.horse.group, this.forest.group, this.clubFallback]);
+    if (this.grass) skip.add(this.grass.mesh);
+    this.batchStatic(skip);
     this.ready = Promise.all(loads).then(() => undefined);
   }
   // ---------------- queries ----------------
@@ -105,43 +184,45 @@ export class OwScene {
     return null;
   }
   inPool(e: number, n: number): boolean { return pointInPoly(this.data.pool.main.poly, e, n); }
+  /** push a circle of radius r out of every solid (buildings, trunks, fences, loungers, bar, walls) */
+  collide(e: number, n: number, r: number, ignore?: (tag: string) => boolean): EN { return this.col.resolve(e, n, r, ignore); }
+  inPoolClub(e: number, n: number, pad = 0): boolean { const b = this.poolBox; return e > b.eMin - pad && e < b.eMax + pad && n > b.nMin - pad && n < b.nMax + pad; }
   blocked(e: number, n: number): boolean {
-    for (const b of this.blockers) { if (e < b.b.eMin || e > b.b.eMax || n < b.b.nMin || n > b.b.nMax) continue; if (pointInPoly(b.poly, e, n)) return true; }
+    for (const b of this.blockers) { if (b.off || e < b.b.eMin || e > b.b.eMax || n < b.b.nMin || n > b.b.nMax) continue; if (pointInPoly(b.poly, e, n)) return true; }
     return false;
   }
-  focus(p: THREE.Vector3): void {
-    const d = new THREE.Vector3(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z).normalize();
-    // texel-snapped tight frustum around the player
-    const s = 140 / 2048;
-    const fx = Math.round(p.x / s) * s, fz = Math.round(p.z / s) * s;
-    this.sun.position.set(fx + d.x * 300, p.y + d.y * 300, fz + d.z * 300);
-    this.sun.target.position.set(fx, p.y, fz);
+  /** the live sun-shadow frustum (centre + half size): baked far crown shadows fade in beyond it */
+  shadowFocus(p: THREE.Vector3, half: number): void { this.gu.uShFocus.value.set(p.x, p.z, half, 1); }
+  /** per-frame view work: forest LOD repack, grass carpet refill around the player */
+  view(cam: THREE.PerspectiveCamera, player: THREE.Vector3, shadowHalf: number): void {
+    this.forest.update(cam, player, shadowHalf);
+    this.grass?.focus(player.x, -player.z, player.y);
   }
   update(dt: number, t: number): void {
-    if (this.waterTex) { this.waterTex.offset.x = t * 0.012; this.waterTex.offset.y = t * 0.007; }
+    this.time.value = t;
     for (let i = 0; i < this.flags.length; i++) { const f = this.flags[i]!; f.rotation.y = Math.sin(t * 2.1 + i) * 0.25; f.scale.x = 1 + Math.sin(t * 6 + i) * 0.05; }
-    void dt;
+    this.poolClub.update(dt, t);
+    this.horse.update(dt, t);
   }
-  private treeHash = new Map<string, { im: THREE.InstancedMesh; idx: number; e: number; n: number; r: number; m: THREE.Matrix4; hidden: boolean }[]>();
-  private hiddenTrees: { im: THREE.InstancedMesh; idx: number; e: number; n: number; r: number; m: THREE.Matrix4; hidden: boolean }[] = [];
-  private zero = new THREE.Matrix4().makeScale(0, 0, 0);
   /** GTA-style see-through: trees between the camera and the player (or hugging the camera) fold away */
   occludeTrees(cam: THREE.Vector3, target: THREE.Vector3): void {
+    if (!this.forest) return;
     const ce = cam.x, cn = -cam.z, pe = target.x, pn = -target.z;
-    const keep = new Set<object>();
-    const e0 = Math.min(ce, pe) - 12, e1 = Math.max(ce, pe) + 12, n0 = Math.min(cn, pn) - 12, n1 = Math.max(cn, pn) + 12;
-    const dirty = new Set<THREE.InstancedMesh>();
-    for (let gx = Math.floor(e0 / 20); gx <= Math.floor(e1 / 20); gx++) for (let gy = Math.floor(n0 / 20); gy <= Math.floor(n1 / 20); gy++) {
-      const cell = this.treeHash.get(gx + ":" + gy); if (!cell) continue;
-      for (const t of cell) {
+    const L = Math.hypot(pe - ce, pn - cn), hid = new Set<OwTree>();
+    for (let k = 0; k <= Math.ceil(L / 4); k++) {
+      const u = L > 0 ? Math.min(1, (k * 4) / L) : 0, e = ce + (pe - ce) * u, n = cn + (pn - cn) * u;
+      for (const t of this.forest.near(e, n, 9)) {
+        if (hid.has(t)) continue;
         const d = segDist([pe, pn], [ce, cn], t.e, t.n);
-        const dc = Math.hypot(t.e - ce, t.n - cn);
-        if ((d.d < t.r && d.t > 0.02) || dc < t.r + 2.5) { keep.add(t); if (!t.hidden) { t.hidden = true; t.im.setMatrixAt(t.idx, this.zero); dirty.add(t.im); this.hiddenTrees.push(t); } }
+        const crown = Math.max(1.6, t.r);
+        if ((d.d < crown && d.t > 0.04 && t.y + t.h > Math.min(cam.y, target.y)) || Math.hypot(t.e - ce, t.n - cn) < crown + 1.5) hid.add(t);
       }
     }
-    this.hiddenTrees = this.hiddenTrees.filter((t) => { if (keep.has(t)) return true; t.hidden = false; t.im.setMatrixAt(t.idx, t.m); dirty.add(t.im); return false; });
-    for (const im of dirty) im.instanceMatrix.needsUpdate = true;
+    const old = this.forest.hidden;
+    let same = old.size === hid.size; if (same) for (const t of hid) if (!old.has(t)) { same = false; break; }
+    if (!same) { this.forest.hidden = hid; this.forestDirty = true; }
   }
+  forestDirty = false;
   /** merge every static mesh by material (windows, signs, props, courts...) to keep draw calls low */
   batchStatic(skip: Set<THREE.Object3D>): number {
     this.scene.updateMatrixWorld(true);
@@ -149,7 +230,7 @@ export class OwScene {
     const remove: THREE.Mesh[] = [];
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (!m.isMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material) || skip.has(m) || m.name.startsWith("terrain") || m.renderOrder !== 0) return;
+      if (!m.isMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material) || skip.has(m) || m.name.startsWith("terrain") || m.renderOrder !== 0 || (m.material as THREE.Material).transparent || m.geometry.getAttribute("aDepth")) return;
       let a: THREE.Object3D | null = m; let ok = true; while (a) { if (skip.has(a)) { ok = false; break; } a = a.parent; } if (!ok) return;
       const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrixWorld);
       if (!g.getAttribute("uv")) g.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(g.getAttribute("position").count * 2), 2));
@@ -227,16 +308,17 @@ export class OwScene {
     const pa = d.assets.propertyNaip, ca = d.assets.corridorNaip;
     const pool = d.pool.main.poly;
     // property: 2 m lidar DEM meshed at 2 m near the clubhouse / range core is too heavy for phones; 4 m everywhere, 2 m sampled heights
-    const P = tr.property, st = 4;
+    const P = tr.property, st = this.mobile ? 4 : 2;
     const nu = Math.floor((P.eMax - P.eMin) / st) + 1, nv = Math.floor((P.nMax - P.nMin) / st) + 1;
-    const poolB = polyBounds(pool);
+    const poolB = polyBounds([...pool, ...d.pool.spa.poly]);
     const pg = this.grid(nu, nv, (i, j) => {
       const e = P.eMin + i * st, n = P.nMin + j * st;
       let y = tr.heightAt(e, n);
-      if (e > poolB.eMin - 1 && e < poolB.eMax + 1 && n > poolB.nMin - 1 && n < poolB.nMax + 1) y = Math.min(y, this.poolFloor - 0.6);
+      if (e > poolB.eMin - st && e < poolB.eMax + st && n > poolB.nMin - st && n < poolB.nMax + st) y = Math.min(y, this.poolFloor - 0.6);
+      else if (this.inPoolClub(e, n, -0.5)) y = Math.min(y, this.poolL.deckY - 0.15);
       return { e, n, y, u: (e - pa.eMin) / (pa.eMax - pa.eMin), v: (n - pa.nMin) / (pa.nMax - pa.nMin) };
     });
-    const pm = new THREE.Mesh(pg, this.naipMat(null)); pm.receiveShadow = true; pm.name = "terrain-property";
+    const pm = new THREE.Mesh(pg, groundMaterial(this.gu, null, 0.62)); pm.receiveShadow = true; pm.name = "terrain-property";
     this.scene.add(pm);
     // corridor: 8 m mesh over the wider DEM, holes where the property mesh already is
     const C = tr.corridor, cs = 8;
@@ -246,13 +328,17 @@ export class OwScene {
       const e = ce(i), n = cn(j), ins = P.inset(e, n);
       return { e, n, y: tr.heightAt(e, n) - (ins > -2 ? 0.7 : 0), u: (e - ca.eMin) / (ca.eMax - ca.eMin), v: (n - ca.nMin) / (ca.nMax - ca.nMin) };
     }, (i, j) => Math.min(P.inset(ce(i), cn(j)), P.inset(ce(i + 1), cn(j + 1)), P.inset(ce(i), cn(j + 1)), P.inset(ce(i + 1), cn(j))) < 10);
-    const cm = new THREE.Mesh(cg, this.naipMat(null)); cm.receiveShadow = true; cm.name = "terrain-corridor";
+    const cm = new THREE.Mesh(cg, groundMaterial(this.gu, null, 0.72)); cm.receiveShadow = true; cm.name = "terrain-corridor";
     this.scene.add(cm);
     const [pt, ct] = await Promise.all([this.loadTex(pa.file), this.loadTex(ca.file)]);
     (pm.material as THREE.MeshStandardMaterial).map = pt; (pm.material as THREE.MeshStandardMaterial).needsUpdate = true;
     (cm.material as THREE.MeshStandardMaterial).map = ct; (cm.material as THREE.MeshStandardMaterial).needsUpdate = true;
-    this.scatterSage(pt);
+    this.sageSpots = this.findSage(pt);
+    if (this.heroLib) this.buildSage(this.heroLib);
   }
+  private sageSpots: [number, number][] = [];
+  private sageBuilt = false;
+  private heroLib: HeroLib | null = null;
   /** the course's 10 m mid ring and the 300 m Bitterroot / Sapphire backdrop (from course-shared.json) */
   private buildFar(): void {
     const s = this.shared; if (!s) return;
@@ -273,9 +359,15 @@ export class OwScene {
     const bTex = this.texLoader.load(this.base + bd.tex, (t) => { t.colorSpace = THREE.SRGBColorSpace; });
     const bg = this.grid(bd.nu, bd.nv, (i, j) => {
       const e = bd.e0 + i * bd.step, n = bd.n0 + j * bd.step;
-      const y = inMid(e, n, 20) ? midAt(e, n) - 12 : s.backdropH[j * bd.nu + i]!;
+      let y = inMid(e, n, 20) ? midAt(e, n) - 12 : s.backdropH[j * bd.nu + i]!;
+      // the coarse 300 m backdrop must never poke through the lidar property / corridor DEM (it buried Stock Farm Rd)
+      if (inDem(e, n, -bd.step)) y = Math.min(y, (inMid(e, n, 0) ? midAt(e, n) : tr.heightAt(e, n)) - 18);
       return { e, n, y, u: i / (bd.nu - 1), v: j / (bd.nv - 1) };
-    }, (i, j) => !inMid(bd.e0 + (i + 1) * bd.step, bd.n0 + (j + 1) * bd.step, 0) || !inMid(bd.e0 + i * bd.step, bd.n0 + j * bd.step, 0));
+    }, (i, j) => {
+      const e0 = bd.e0 + i * bd.step, n0 = bd.n0 + j * bd.step, e1 = e0 + bd.step, n1 = n0 + bd.step;
+      if (inDem(e0, n0, 0) && inDem(e1, n0, 0) && inDem(e0, n1, 0) && inDem(e1, n1, 0) && inDem((e0 + e1) / 2, (n0 + n1) / 2, 0)) return false; // fully under the DEM: cut
+      return !inMid(e1, n1, 0) || !inMid(e0, n0, 0);
+    });
     const bmat = new THREE.MeshLambertMaterial({ map: bTex, color: new THREE.Color(0.58, 0.58, 0.58) });
     bmat.onBeforeCompile = (sh) => {
       sh.uniforms.uSnow = { value: 1150 };
@@ -326,8 +418,9 @@ export class OwScene {
       return this.terrain.heightAt(e, n);
     };
     const off = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
-    const shoulder = new THREE.Mesh(this.ribbon(pts, (a) => r.widthAt(a) + 2.2, 0.16, 3, 6, yAt), std({ map: T.gravelTex(), color: "#b8a98e", roughness: 1, ...off }));
-    shoulder.receiveShadow = true; this.scene.add(shoulder);
+    void off;
+    const shoulder = new THREE.Mesh(this.ribbon(pts, (a) => r.widthAt(a) + 3.6, 0.16, 3, 6, yAt), roadMaterial("shoulder", this.ru));
+    shoulder.receiveShadow = true; shoulder.name = "road-shoulder"; this.scene.add(shoulder);
     // split into gravel / asphalt spans by OSM surface
     const spans: { from: number; to: number; gravel: boolean }[] = [];
     for (let a = 0; a < r.length; a += 10) { const g = r.surfaceAt(a) === "gravel"; const l = spans[spans.length - 1]; if (l && l.gravel === g) l.to = a + 10; else spans.push({ from: a, to: a + 10, gravel: g }); }
@@ -336,7 +429,7 @@ export class OwScene {
       for (let a = sp.from; a <= Math.min(r.length, sp.to); a += 3) { const p = r.pointAt(a); sub.push([p.e, p.n]); }
       if (sub.length < 2) continue;
       const g = this.ribbon(sub, (a) => r.widthAt(a + sp.from), 0.24, 3, sp.gravel ? 7 : 10, (e, n, a) => yAt(e, n, a + sp.from));
-      const m = new THREE.Mesh(g, std({ map: sp.gravel ? T.gravelTex() : T.asphaltTex(), color: sp.gravel ? "#d8c9ab" : "#8d8a86", roughness: sp.gravel ? 1 : 0.86, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+      const m = new THREE.Mesh(g, roadMaterial(sp.gravel ? "gravel" : "asphalt", this.ru));
       m.receiveShadow = true; m.name = sp.gravel ? "road-gravel" : "road-asphalt"; this.scene.add(m);
     }
     // District Canal bridge: concrete deck + timber rails + abutments
@@ -358,7 +451,7 @@ export class OwScene {
     const gs: THREE.BufferGeometry[] = [];
     for (const c of this.data.cartPaths) if (c.pts.length >= 2) gs.push(this.ribbon(c.pts, () => 2.4, 0.14, 2.5, 4));
     if (!gs.length) return;
-    const m = new THREE.Mesh(mergeGeometries(gs), std({ map: T.concreteTex(), color: "#d6cdb9", roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+    const m = new THREE.Mesh(mergeGeometries(gs), roadMaterial("path", this.ru));
     m.receiveShadow = true; m.name = "cart-paths"; this.scene.add(m);
   }
   // ---------------- polygons ----------------
@@ -389,14 +482,17 @@ export class OwScene {
   private polyMinY(poly: EN[]): number { const b = polyBounds(poly); let y = Infinity; for (let e = b.eMin; e <= b.eMax; e += 2) for (let n = b.nMin; n <= b.nMax; n += 2) if (pointInPoly(poly, e, n)) y = Math.min(y, this.terrain.heightAt(e, n)); return Number.isFinite(y) ? y : this.terrain.heightAt(...polyCenter(poly)); }
   private polyMaxY(poly: EN[], pad = 0): number { const b = polyBounds(poly); let y = -Infinity; for (let e = b.eMin - pad; e <= b.eMax + pad; e += 1.5) for (let n = b.nMin - pad; n <= b.nMax + pad; n += 1.5) y = Math.max(y, this.terrain.heightAt(e, n)); return y; }
   private buildWater(): void {
-    this.waterTex = T.waterTex().clone(); this.waterTex.needsUpdate = true; this.waterTex.repeat.set(0.05, 0.05);
-    const mat = std({ color: "#2f6f86", roughness: 0.08, metalness: 0.1, map: this.waterTex, transparent: true, opacity: 0.92, envMapIntensity: 1.4 });
+    const time = this.time;
     for (const w of this.data.water) {
       if (w.poly.length < 3) continue;
+      const b = polyBounds(w.poly), area = Math.abs(signedArea(w.poly));
+      let per = 0; for (let i = 1; i < w.poly.length; i++) per += Math.hypot(w.poly[i]![0] - w.poly[i - 1]![0], w.poly[i]![1] - w.poly[i - 1]![1]);
+      const canal = (w.id ?? "").toLowerCase().includes("canal") || area / (per * per + 1e-6) < 0.012;
       const y = (w.y ?? this.polyMinY(w.poly)) + 0.3;
-      const m = this.flatPoly(w.poly, y, mat); m.name = "water"; this.scene.add(m);
-      const g = m.geometry as THREE.BufferGeometry, p = g.getAttribute("position") as THREE.BufferAttribute, uv = g.getAttribute("uv") as THREE.BufferAttribute;
-      for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getZ(i));
+      const cell = Math.max(1.5, Math.min(6, Math.sqrt(((b.eMax - b.eMin) * (b.nMax - b.nMin)) / 60000)));
+      const m = new THREE.Mesh(waterGeometry(w.poly, y, (e, n) => this.terrain.heightAt(e, n), cell, 1.5), waterMaterial(canal ? "canal" : "pond", time));
+      m.name = canal ? "water-canal" : "water-pond"; m.receiveShadow = true; m.renderOrder = 1;
+      this.scene.add(m); this.waterMeshes.push(m);
     }
   }
   // ---------------- holes: pins, A-frame tee markers, hole signs ----------------
@@ -422,53 +518,31 @@ export class OwScene {
       const cap = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.04, 0.1), brassM); cap.position.copy(W(se, sn, sy + 1.6)); cap.rotation.y = board.rotation.y; this.scene.add(cap);
     }
   }
-  // ---------------- lidar trees (instanced, 256 m chunks so frustum culling works) ----------------
-  private buildTrees(): void {
-    const tr = this.terrain;
-    const pine = (() => {
-      const parts: THREE.BufferGeometry[] = [];
-      const col = (g: THREE.BufferGeometry, c: THREE.Color) => { const n = g.getAttribute("position").count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; } g.setAttribute("color", new THREE.BufferAttribute(a, 3)); return g; };
-      const trunk = new THREE.CylinderGeometry(0.008, 0.018, 0.5, 6); trunk.translate(0, 0.25, 0); parts.push(col(trunk, new THREE.Color("#5a3b26")));
-      const tiers: [number, number, number, string][] = [[0.26, 0.2, 0.42, "#2c4a2a"], [0.48, 0.16, 0.36, "#335533"], [0.68, 0.12, 0.3, "#3a5f39"], [0.86, 0.07, 0.2, "#43683f"]];
-      for (const [y, r, h, c] of tiers) { const g = new THREE.ConeGeometry(r, h, 8); g.translate(0, y + h / 2 - 0.06, 0); parts.push(col(g, new THREE.Color(c))); }
-      return mergeGeometries(parts.map((p) => p.toNonIndexed()));
-    })();
-    const broad = (() => {
-      const t = new THREE.CylinderGeometry(0.02, 0.035, 0.45, 6); t.translate(0, 0.22, 0);
-      const c = new THREE.IcosahedronGeometry(0.3, 1); c.scale(1, 0.85, 1); c.translate(0, 0.68, 0);
-      const setC = (g: THREE.BufferGeometry, col: string) => { const cc = new THREE.Color(col), n = g.getAttribute("position").count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { a[i * 3] = cc.r; a[i * 3 + 1] = cc.g; a[i * 3 + 2] = cc.b; } g.setAttribute("color", new THREE.BufferAttribute(a, 3)); return g; };
-      return mergeGeometries([setC(t.toNonIndexed(), "#5a4430"), setC(c.toNonIndexed(), "#566f34")]);
-    })();
-    const mat = std({ vertexColors: true, roughness: 0.9, flatShading: true });
-    const chunks = new Map<string, { pine: number[]; broad: number[] }>();
-    const eMin = tr.eMin, eMax = tr.eMax, nMin = tr.nMin, nMax = tr.nMax;
-    let count = 0;
-    this.data.trees.forEach((t, i) => {
-      const [e, n, h, kind] = t;
-      if (e < eMin + 5 || e > eMax - 5 || n < nMin + 5 || n > nMax - 5) return;
-      if (this.road.onRoad(e, n, 1.5) || this.hardscape(e, n)) return;
-      const k = Math.floor(e / 256) + ":" + Math.floor(n / 256);
-      let c = chunks.get(k); if (!c) { c = { pine: [], broad: [] }; chunks.set(k, c); }
-      (kind === 0 ? c.pine : c.broad).push(i); count++;
-    });
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    for (const c of chunks.values()) for (const [list, geo] of [[c.pine, pine], [c.broad, broad]] as const) {
-      if (!list.length) continue;
-      const im = new THREE.InstancedMesh(geo, mat, list.length);
-      list.forEach((ti, k) => {
-        const [e, n, h] = this.data.trees[ti]!;
-        const hh = Math.max(3, h), wj = 0.85 + ((ti * 2654435761) % 1000) / 3300;
-        q.setFromAxisAngle(up, (ti % 628) / 100);
-        s.set(hh * wj, hh, hh * wj); p.set(e, tr.heightAt(e, n) - 0.15, -n);
-        im.setMatrixAt(k, m4.compose(p, q, s));
-        const key = Math.floor(e / 20) + ":" + Math.floor(n / 20);
-        let cell = this.treeHash.get(key); if (!cell) { cell = []; this.treeHash.set(key, cell); }
-        cell.push({ im, idx: k, e, n, r: hh * wj * (geo === pine ? 0.21 : 0.3) + 0.8, m: m4.clone(), hidden: false });
-      });
-      im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); im.name = "trees";
-      this.scene.add(im);
+  // ---------------- lidar trees: hero ponderosa LODs up close, pine cards far out (one repacked instanced set) ----------------
+  private buildTrees(): Promise<void> {
+    const tr = this.terrain, H = this.horseL;
+    const keep = (e: number, n: number) => {
+      if (e < tr.eMin + 5 || e > tr.eMax - 5 || n < tr.nMin + 5 || n > tr.nMax - 5) return false;
+      if (this.road.onRoad(e, n, 1.5) || this.hardscape(e, n)) return false;
+      if (inRect(H.arena, e, n, 5) || inRect(H.barn, e, n, 5) || inRect(H.paddock, e, n, 1.5)) return false;
+      return !this.inPoolClub(e, n, 1.5);
+    };
+    const trees = makeTrees(this.data.trees as [number, number, number, number][], (e, n) => tr.heightAt(e, n), keep);
+    const atlas = this.texLoader.load(this.base + "tex/pines.webp");
+    atlas.colorSpace = THREE.SRGBColorSpace; atlas.generateMipmaps = true; atlas.anisotropy = 4;
+    this.forest = new OwForest(trees, atlas, this.time, this.mobile);
+    this.scene.add(this.forest.group);
+    for (const t of trees) this.col.addCircle(t.e, t.n, Math.min(0.75, 0.22 + t.h * 0.014), "tree");
+    this.stats.trees = trees.length;
+    if (this.splat) {
+      const sh = bakeTreeShadows(trees, new THREE.Vector3(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z), { eMin: this.splat.eMin, nMin: this.splat.nMin, w: this.splat.w, h: this.splat.h }, 2);
+      if (sh) this.gu.uTreeSh.value = sh;
     }
-    this.stats.trees = count;
+    return loadHeroLib(this.base).then((lib) => {
+      if (!lib) return;
+      this.forest.attachHero(lib, this.pbr);
+      this.heroLib = lib; this.buildSage(lib); // no-op until the NAIP sage scan lands (whichever finishes last builds)
+    }).catch((e) => console.warn("hero foliage unavailable", e));
   }
   /** NAIP-derived Big Sagebrush: silvery low-saturation pixels on the 0.5 m property imagery outside fairways / roads */
   /** decks, courts, the lot and building pads: nothing grows there */
@@ -477,47 +551,154 @@ export class OwScene {
     if (Math.abs(this.groundAt(e, n) - this.terrain.heightAt(e, n)) > 0.25) return true;
     return this.blocked(e, n);
   }
-  private scatterSage(tex: THREE.Texture): void {
-    const img = tex.image as HTMLImageElement | ImageBitmap | undefined;
-    if (!img || typeof document === "undefined") return;
+  /** Blender hero ponderosas as landmark specimens: entrance, clubhouse lawns, parking edge, range */
+  private async heroPines(): Promise<void> {
+    const [a, b] = await Promise.all([this.loader.load("pineHeroA"), this.loader.load("pineHeroB")]);
+    if (!a && !b) return;
+    const ent = this.data.road.entrance, [fe, fn] = headingVec(ent.heading), re = fn, rn = -fe;
+    const cand: EN[] = [[26, -16], [34, 15], [48, -21], [18, 23], [62, 19]].map(([u, v]) => [ent.EN[0] + fe * u! + re * v!, ent.EN[1] + fn * u! + rn * v!] as EN);
+    cand.push([-426, 1100], [-430, 1088], [-414, 1118], [-366, 1110], [-352, 1098], [-388, 1153], [-296, 1128], [-436, 1060]);
+    const sh = polyCenter(this.data.range.shed.poly); cand.push([sh[0] + 14, sh[1] + 12], [sh[0] - 15, sh[1] + 9], [sh[0] + 4, sh[1] - 16]);
+    let k = 0;
+    for (const [e, n] of cand) {
+      if (this.road.onRoad(e, n, 4) || this.hardscape(e, n) || this.blocked(e, n) || this.inPoolClub(e, n, 3) || pointInPoly(this.data.parking.poly, e, n)) continue;
+      if (this.col.clearance(e, n, 4) < 3) continue;
+      const src = (k % 2 === 0 ? a : b) ?? a ?? b!; k++;
+      const t = src.clone(true); const s2 = 0.9 + hash2(e, n) * 0.3;
+      t.scale.setScalar(s2); t.rotation.y = hash2(n, e) * Math.PI * 2; t.position.set(e, this.terrain.heightAt(e, n) - 0.15, -n); t.name = "hero-pine";
+      this.scene.add(t); this.col.addCircle(e, n, 0.55, "tree");
+    }
+    this.stats.heroPines = k;
+  }
+  /** NAIP-derived Big Sagebrush sites: silvery low-saturation pixels on the 0.5 m property imagery outside fairways / roads */
+  private findSage(tex: THREE.Texture): [number, number][] {
+    const img = tex.image as HTMLImageElement | undefined;
+    if (!img || typeof document === "undefined") return [];
     const a = this.data.assets.propertyNaip, k = 4; // 2 m per sample
-    const w = Math.floor((img as HTMLImageElement).width / k), h = Math.floor((img as HTMLImageElement).height / k);
+    const w = Math.floor(img.width / k), h = Math.floor(img.height / k);
     const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
-    const g = cv.getContext("2d", { willReadFrequently: true }); if (!g) return;
-    g.drawImage(img as CanvasImageSource, 0, 0, w, h);
+    const g = cv.getContext("2d", { willReadFrequently: true }); if (!g) return [];
+    g.drawImage(img, 0, 0, w, h);
     const px = g.getImageData(0, 0, w, h).data;
-    const mpp = (a.eMax - a.eMin) / w;
+    const mpp = (a.eMax - a.eMin) / w, cap = this.mobile ? 1500 : 4200;
     const spots: [number, number][] = [];
     let seed = 7;
     const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4, r = px[i]!, gg = px[i + 1]!, b = px[i + 2]!;
       const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), lum = (r + gg + b) / 3;
-      if (lum < 85 || lum > 165 || mx - mn > 34 || gg < b - 6 || gg - r > 14) continue; // grey-green sage / dry native, not turf, not water, not sand
+      if (lum < 85 || lum > 165 || mx - mn > 34 || gg < b - 6 || gg - r > 14) continue;
       if (rnd() > 0.07) continue;
       const e = a.eMin + (x + rnd()) * mpp, n = a.nMax - (y + rnd()) * mpp;
-      if (this.road.onRoad(e, n, 2) || this.blocked(e, n) || this.hardscape(e, n) || Math.hypot(e - this.data.clubhouse.door[0], n - this.data.clubhouse.door[1]) < 75) continue;
-      const gr = this.ground.classify(e, n);
-      if (gr !== "turf") continue;
+      if (this.road.onRoad(e, n, 2) || this.blocked(e, n) || this.hardscape(e, n) || this.inPoolClub(e, n, 4) || Math.hypot(e - this.data.clubhouse.door[0], n - this.data.clubhouse.door[1]) < 75) continue;
+      const gc = this.ground.classify(e, n);
+      if (gc === "water" || gc === "green" || gc === "road" || gc === "gravel" || gc === "path") continue;
+      const sc = this.splatClass(e, n); if (sc === "mown" || sc === "sand") continue;
       spots.push([e, n]);
-      if (spots.length >= 14000) break;
     }
-    if (!spots.length) return;
-    const geo = new THREE.IcosahedronGeometry(0.34, 1); geo.scale(1.15, 0.7, 1.15); geo.translate(0, 0.16, 0);
-    const im = new THREE.InstancedMesh(geo, std({ color: "#5d6a52", roughness: 0.95, flatShading: true }), spots.length);
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-    spots.forEach(([e, n], i) => { const sc = 0.6 + ((i * 7919) % 100) / 110; s.set(sc, sc * (0.8 + ((i * 31) % 10) / 25), sc); p.set(e, this.terrain.heightAt(e, n), -n); q.setFromEuler(new THREE.Euler(0, i, 0)); im.setMatrixAt(i, m4.compose(p, q, s)); });
-    im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); im.name = "sagebrush";
-    this.scene.add(im);
-    this.stats.sage = spots.length;
+    if (spots.length <= cap) return spots;
+    const step = spots.length / cap; // even spatial thinning (no north-first bias)
+    return Array.from({ length: cap }, (_, i) => spots[Math.floor(i * step)]!);
+  }
+  /** sculpted sagebrush (hero .glb) on the NAIP sage sites + granite boulders, in 192 m chunks so frustum culling works */
+  private buildSage(lib: HeroLib): void {
+    const mats = this.forest.mats; if (!mats || !this.sageSpots.length || this.sageBuilt) return;
+    this.sageBuilt = true;
+    const chunks = new Map<string, [number, number][]>();
+    for (const s of this.sageSpots) { const k = Math.floor(s[0] / 192) + ":" + Math.floor(s[1] / 192); let l = chunks.get(k); if (!l) chunks.set(k, (l = [])); l.push(s); }
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
+    for (const list of chunks.values()) for (const part of lib.sage) {
+      const im = new THREE.InstancedMesh(part.geometry, part.material === "SageLeaves" ? mats.sageLeaves : mats.sageWood, list.length);
+      list.forEach(([e, n], i) => {
+        const r = hash2(e, n), s2 = 0.55 + r * 0.75;
+        q.setFromAxisAngle(up, r * 40); sc.set(s2 * (0.9 + hash2(n, e) * 0.3), s2 * (0.75 + hash2(e * 1.3, n) * 0.4), s2);
+        p.set(e, this.terrain.heightAt(e, n) - 0.05, -n); im.setMatrixAt(i, m4.compose(p, q, sc));
+        im.setColorAt(i, col.setRGB(0.9 + r * 0.2, 0.92 + hash2(n * 0.7, e) * 0.16, 0.88 + r * 0.14));
+      });
+      im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); im.name = "sagebrush-" + part.material;
+      this.scene.add(im);
+    }
+    this.stats.sage = this.sageSpots.length;
+    // granite boulders on rocky native ground: every ~28th sage site
+    const bs = this.sageSpots.filter((_, i) => i % 28 === 3);
+    if (bs.length && lib.boulders.length) {
+      const per = lib.boulders.map(() => [] as [number, number][]);
+      bs.forEach((s, i) => per[i % per.length]!.push(s));
+      per.forEach((list, k) => {
+        if (!list.length) return;
+        const im = new THREE.InstancedMesh(lib.boulders[k]!, mats.granite, list.length);
+        list.forEach(([e, n], i) => { const r = hash2(n, e), s2 = 0.45 + r * 1.1; q.setFromAxisAngle(up, r * 20); sc.set(s2, s2 * (0.7 + r * 0.3), s2 * (0.9 + hash2(e, n) * 0.3)); p.set(e + 1.2, this.terrain.heightAt(e + 1.2, n) - s2 * 0.18, -n); im.setMatrixAt(i, m4.compose(p, q, sc)); this.col.addCircle(e + 1.2, n, s2 * 0.55, "boulder"); });
+        im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); im.name = "boulders"; this.scene.add(im);
+      });
+      this.stats.boulders = bs.length;
+    }
+  }
+  /** dominant splat class at a point (null outside the splat box) */
+  splatClass(e: number, n: number): "mown" | "rough" | "native" | "sand" | "meadow" | "other" | null {
+    const S = this.splat; if (!S) return null;
+    const x = Math.floor(e - S.eMin), y = Math.floor(S.nMin + S.h - n);
+    if (x < 0 || y < 0 || x >= S.w || y >= S.h) return null;
+    const i = (y * S.w + x) * 4, a = S.pa, b = S.pb;
+    const mown = a[i]!, rough = a[i + 1]!, nat = a[i + 2]!, sand = a[i + 3]!, mead = b[i + 1]!;
+    const m = Math.max(mown, rough, nat, sand, mead);
+    if (m < 90) return "other";
+    return m === sand ? "sand" : m === mown ? "mown" : m === rough ? "rough" : m === nat ? "native" : "meadow";
+  }
+  /** player-following 3D grass / fescue carpet (meadows, rough, native bunchgrass; nothing on hardscape, greens or water) */
+  private buildGrass(): void {
+    const S = this.splat;
+    const eMin = S ? S.eMin : this.terrain.eMin, nMin = S ? S.nMin : this.terrain.nMin;
+    const w = S ? S.w : Math.ceil(this.terrain.eMax - this.terrain.eMin), h = S ? S.h : Math.ceil(this.terrain.nMax - this.terrain.nMin);
+    const H = this.horseL;
+    // range tee lines are mown hitting turf: no tall blades swallowing the golfer / balls
+    const teeLines = [...this.data.range.north.strips.map((t) => offsetPoly(t.poly, 3)), offsetPoly(this.data.range.south.poly, 3)];
+    const raster = new CodeRaster(eMin, nMin, w, h, (e, n) => {
+      const rn = this.road.near(e, n, 12);
+      if (rn && rn.dist < this.road.widthAt(rn.along) / 2 + 1.3) return GrassCode.None;
+      if (this.inPoolClub(e, n, 0.5) || pointInPoly(this.data.parking.poly, e, n) || this.blocked(e, n)) return GrassCode.None;
+      if (inRect(H.arena, e, n, 0.8) || inRect(H.barn, e, n, 1.5)) return GrassCode.None;
+      if (teeLines.some((t) => pointInPoly(t, e, n))) return GrassCode.None;
+      if (Math.abs(this.groundAt(e, n) - this.terrain.heightAt(e, n)) > 0.25) return GrassCode.None;
+      const g = this.ground.classify(e, n);
+      if (g === "water" || g === "green" || g === "path" || g === "road" || g === "gravel") return GrassCode.None;
+      const c = this.splatClass(e, n);
+      if (c === "mown" || c === "sand") return GrassCode.None;
+      if (c === "rough") return GrassCode.Rough;
+      if (c === "native") return hash2(e * 0.31, n * 0.27) > 0.5 ? GrassCode.Fescue : GrassCode.Sparse;
+      if (c === "meadow" || g === "pasture") return GrassCode.Meadow;
+      if (inRect(H.paddock, e, n, 0)) return GrassCode.Sparse;
+      return g === "native" ? GrassCode.Fescue : GrassCode.Meadow;
+    });
+    this.grass = new GrassCarpet(grassSpec(this.mobile), (e, n) => raster.at(e, n) as GrassCode, (e, n) => this.terrain.heightAt(e, n), this.time);
+    this.scene.add(this.grass.mesh);
   }
   // ---------------- buildings: OSM footprints extruded to lidar roof heights ----------------
   private buildBuildings(): void {
-    const all = [...this.data.buildings, ...this.data.clubhouse.buildings, this.data.range.shed];
+    const B = this.poolL.bar;
+    // main clubhouse: the south (pool-side) wing stays procedural; the north entry wing is the Blender clubhouse
+    // exterior (porch on the door), with a procedural fallback group shown until / unless the .glb streams in
+    const main = this.data.clubhouse.buildings.find((b) => b.role === "clubhouse" && polyBounds(b.poly).nMax > 1105);
+    const extra: OwBuilding[] = [];
+    if (main) {
+      const mb = polyBounds(main.poly), split = 1080.4;
+      const rect = (e0: number, e1: number, n0: number, n1: number): EN[] => [[e0, n0], [e1, n0], [e1, n1], [e0, n1], [e0, n0]];
+      extra.push({ ...main, poly: rect(mb.eMin, -378.0, mb.nMin + 0.2, split) });
+      this.target = this.clubFallback;
+      this.building({ ...main, poly: rect(-398.0, mb.eMax, split, mb.nMax) }, "club-fallback");
+      this.target = null;
+    }
+    const all = [...this.data.buildings, ...this.data.clubhouse.buildings.filter((b) => b !== main), ...extra, this.data.range.shed].filter((b) => {
+      const [ce, cn] = polyCenter(b.poly);
+      return !(b.role === "clubhouse" && ce > B.e0 - 1 && ce < B.e1 + 9 && cn > B.n0 - 1 && cn < B.n1 + 1); // the open-air bar + cedar lodge replace it
+    });
     for (const b of all) this.building(b);
     this.stats.buildings = all.length;
   }
-  private building(b: OwBuilding): void {
+  private target: THREE.Object3D | null = null;
+  private addTo(...o: THREE.Object3D[]): void { (this.target ?? this.scene).add(...o); }
+  /** procedural north clubhouse wing + entry porch: hidden once the Blender clubhouse exterior loads */
+  readonly clubFallback = new THREE.Group();
+  private building(b: OwBuilding, tag = "building"): void {
     const club = b.role === "clubhouse", shed = b.role === "range shed";
     const base = this.polyMinY(b.poly) - 0.6, top = b.y + Math.max(3.2, b.h);
     const wallH = Math.max(2.6, (top - b.y) * (club ? 0.55 : 0.58));
@@ -529,13 +710,13 @@ export class OwScene {
     const p = g.getAttribute("position") as THREE.BufferAttribute, uv = g.getAttribute("uv") as THREE.BufferAttribute, nrm = g.getAttribute("normal") as THREE.BufferAttribute;
     for (let i = 0; i < p.count; i++) { const along = Math.abs(nrm.getX(i)) > Math.abs(nrm.getZ(i)) ? p.getZ(i) : p.getX(i); uv.setXY(i, along / 4, (p.getY(i) - b.y) / (club ? 2.4 : 3)); }
     const mesh = new THREE.Mesh(g, wm); mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = club ? "clubhouse" : "building";
-    this.scene.add(mesh);
+    this.addTo(mesh);
     if (club) { // stacked-stone wainscot
       const sg = new THREE.ExtrudeGeometry(this.shape(offsetPoly(b.poly, 0.12)), { depth: b.y + 1.1 - base, bevelEnabled: false });
       sg.rotateX(-Math.PI / 2); sg.translate(0, base, 0);
       const sp = sg.getAttribute("position") as THREE.BufferAttribute, su = sg.getAttribute("uv") as THREE.BufferAttribute, sn = sg.getAttribute("normal") as THREE.BufferAttribute;
       for (let i = 0; i < sp.count; i++) { const along = Math.abs(sn.getX(i)) > Math.abs(sn.getZ(i)) ? sp.getZ(i) : sp.getX(i); su.setXY(i, along / 3, sp.getY(i) / 3); }
-      const s = new THREE.Mesh(sg, std({ map: T.stoneTex(), roughness: 0.95 })); s.castShadow = s.receiveShadow = true; this.scene.add(s);
+      const s = new THREE.Mesh(sg, std({ map: T.stoneTex(), roughness: 0.95 })); s.castShadow = s.receiveShadow = true; this.addTo(s);
     }
     // windows on the long walls (warm interiors)
     const ccw = signedArea(b.poly) > 0;
@@ -547,15 +728,16 @@ export class OwScene {
       const te = (c[0] - a[0]) / L, tn = (c[1] - a[1]) / L, oe = ccw ? tn : -tn, on = ccw ? -te : te;
       const nW = Math.floor(L / 4.2);
       for (let k = 0; k < nW; k++) {
-        const t = (k + 0.5) / nW, e = a[0] + (c[0] - a[0]) * t + oe * 0.07, n = a[1] + (c[1] - a[1]) * t + on * 0.07;
+        const t = (k + 0.5) / nW, e = a[0] + (c[0] - a[0]) * t + oe * 0.07, n = a[1] + (c[1] - a[1]) * t + on * 0.12; // glass sits 2 cm proud of the trim (no z-fight / acne)
         const win = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.5), winM); win.position.set(e, b.y + Math.min(wallH * 0.55, 1.9), -n); win.rotation.y = Math.atan2(oe, -on) + Math.PI;
         win.lookAt(e + oe, b.y + Math.min(wallH * 0.55, 1.9), -(n + on));
-        this.scene.add(win);
-        const fr = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.7, 0.06), trimM); fr.position.copy(win.position); fr.quaternion.copy(win.quaternion); fr.translateZ(-0.03); this.scene.add(fr);
+        this.addTo(win);
+        const fr = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.7, 0.06), trimM); fr.position.copy(win.position); fr.quaternion.copy(win.quaternion); fr.translateZ(-0.05); this.addTo(fr);
       }
     }
     this.roof(b, b.y + wallH, top, club || b.role === "house");
-    this.blockers.push({ poly: b.poly, b: polyBounds(b.poly) });
+    this.blockers.push({ poly: b.poly, b: polyBounds(b.poly), tag });
+    this.col.addPoly(b.poly, tag);
   }
   /** gable roof over the footprint's oriented bounding box (ridge on the long axis), dark standing seam */
   private roof(b: OwBuilding, eave: number, top: number, hip: boolean): void {
@@ -564,17 +746,37 @@ export class OwScene {
     const ridgeIn = hip ? Wd * 0.28 : 0;
     const hl = L / 2, hw = Wd / 2;
     const v = [[-hl, 0, -hw], [hl, 0, -hw], [hl, 0, hw], [-hl, 0, hw], [-hl + ridgeIn, rise, 0], [hl - ridgeIn, rise, 0]];
-    const tri = [[0, 1, 5], [0, 5, 4], [2, 3, 4], [2, 4, 5], [1, 2, 5], [3, 0, 4]];
+    const tri = [[0, 5, 1], [0, 4, 5], [2, 4, 3], [2, 5, 4], [1, 5, 2], [3, 4, 0]]; // CCW from outside: normals face up / out
     const pos: number[] = [];
     for (const t of tri) for (const k of t) pos.push(...(v[k] as [number, number, number]));
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     const uv: number[] = []; for (let i = 0; i < pos.length; i += 3) uv.push(pos[i]! / 3, (pos[i + 2]! + pos[i + 1]!) / 3);
     g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals();
-    const m = new THREE.Mesh(g, std({ map: T.roofTex(), color: "#9a9a96", roughness: 0.6, metalness: 0.25, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(g, std({ map: T.roofTex(), color: "#8f918f", roughness: 0.48, metalness: 0.55, envMapIntensity: 1.1 }));
     m.position.set(c[0], eave, -c[1]); m.rotation.y = ang; m.castShadow = true; m.receiveShadow = true; m.name = "roof";
-    this.scene.add(m);
+    this.addTo(m);
   }
   private buildClubhouseEntry(): void {
+    this.target = this.clubFallback; this.buildEntryPorch(); this.target = null;
+    this.scene.add(this.clubFallback);
+    void this.heroClubhouse();
+  }
+  /** Blender clubhouse exterior on the north wing: porch on the real front door, facing the parking lot */
+  private async heroClubhouse(): Promise<void> {
+    const g = await this.loader.load("clubhouseExterior"); if (!g) return;
+    const d = this.data.clubhouse, w = new THREE.Group();
+    w.add(g); // asset front (+Z) faces north (three -Z): rotate 180 deg
+    w.rotation.y = Math.PI;
+    const ce = d.door[0], cn = d.door[1] - 11.49, y = d.doorY ?? this.terrain.heightAt(d.door[0], d.door[1]);
+    w.position.set(ce, y - 0.05, -cn); w.name = "hero-clubhouse";
+    this.scene.add(w);
+    this.clubFallback.visible = false;
+    for (const b of this.blockers) if (b.tag === "club-fallback") b.off = true;
+    this.col.disabled.add("club-fallback");
+    const poly: EN[] = [[ce - 18.9, cn - 10.6], [ce + 18.9, cn - 10.6], [ce + 18.9, cn + 9.2], [ce - 18.9, cn + 9.2], [ce - 18.9, cn - 10.6]];
+    this.blockers.push({ poly, b: polyBounds(poly), tag: "club-hero" }); this.col.addPoly(poly, "club-hero");
+  }
+  private buildEntryPorch(): void {
     const d = this.data.clubhouse, [e, n] = d.door, y = this.terrain.heightAt(e, n);
     const g = new THREE.Group(); g.position.set(e, y, -n);
     const log = std({ map: T.logWallTex(), color: "#c9a27a", roughness: 0.8 }), stone = std({ map: T.stoneTex(), roughness: 0.95 }), brass = std({ color: "#c9a45c", roughness: 0.3, metalness: 1 });
@@ -590,42 +792,22 @@ export class OwScene {
     const handle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.5, 0.06), brass); handle.position.set(0.35, 1.3, -0.07); g.add(handle);
     for (const s of [-1, 1]) { const lan = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.45, 0.3), std({ color: "#1d1a16", emissive: "#ffb347", emissiveIntensity: 1.2 })); lan.position.set(s * 1.5, 2.6, -0.2); g.add(lan); }
     const walk = new THREE.Mesh(new THREE.BoxGeometry(4, 0.2, 9), std({ map: T.stoneTex(), roughness: 0.95 })); walk.position.set(0, 0.0, -4.4); walk.receiveShadow = true; g.add(walk);
-    this.scene.add(g);
+    this.addTo(g);
   }
+  /** the real Stock Farm pool club (turquoise lap pool, spa + boulder island, pavilion, open-air bar, terraced garden) */
   private buildPool(): void {
-    const P = this.data.pool, y = this.poolY;
-    const b = polyBounds(P.main.poly), pad = 4.5;
-    const deck: EN[] = [[b.eMin - pad, b.nMin - pad], [b.eMax + pad + 3, b.nMin - pad], [b.eMax + pad + 3, b.nMax + pad], [b.eMin - pad - 5, b.nMax + pad], [b.eMin - pad - 5, b.nMin - pad]];
-    const sh = this.shape(deck);
-    sh.holes.push(new THREE.Path(P.main.poly.map(([e, n]) => new THREE.Vector2(e, n))));
-    sh.holes.push(new THREE.Path(P.spa.poly.map(([e, n]) => new THREE.Vector2(e, n))));
-    const dg = new THREE.ExtrudeGeometry(sh, { depth: 2.2, bevelEnabled: false }); dg.rotateX(-Math.PI / 2); dg.translate(0, y + 0.12 - 2.2, 0);
-    const dp = dg.getAttribute("position") as THREE.BufferAttribute, du = dg.getAttribute("uv") as THREE.BufferAttribute; for (let i = 0; i < dp.count; i++) du.setXY(i, dp.getX(i) / 3, dp.getZ(i) / 3);
-    const dm = new THREE.Mesh(dg, std({ map: T.stoneTex(), color: "#e3d6c0", roughness: 0.9 })); dm.receiveShadow = true; dm.name = "pool-deck"; this.scene.add(dm);
-    this.platforms.push({ kind: "flat", y: y + 0.12, poly: deck, b: polyBounds(deck) });
-    for (const [poly, depth] of [[P.main.poly, 1.6], [P.spa.poly, 0.9]] as const) {
-      const bg = new THREE.ExtrudeGeometry(this.shape(poly), { depth, bevelEnabled: false }); bg.rotateX(-Math.PI / 2); bg.translate(0, y + 0.12 - depth, 0);
-      const bp = bg.getAttribute("position") as THREE.BufferAttribute, bu = bg.getAttribute("uv") as THREE.BufferAttribute; for (let i = 0; i < bp.count; i++) bu.setXY(i, (bp.getX(i) + bp.getZ(i)) / 1.5, bp.getY(i) / 1.5);
-      this.scene.add(new THREE.Mesh(bg, std({ map: T.poolTileTex(), roughness: 0.4, side: THREE.BackSide })));
-      this.platforms.unshift({ kind: "flat", y: y + 0.12 - depth, poly: [...poly], b: polyBounds(poly) });
+    const pc = buildPoolClub(this.poolL, this.data, (e, n) => this.terrain.heightAt(e, n), this.col, this.loader);
+    this.poolClub = pc; this.scene.add(pc.group);
+    for (const p of pc.platforms) {
+      if (p.poly) this.platforms.push({ kind: "flat", y: p.y, poly: p.poly, b: polyBounds(p.poly) });
+      else if (p.rect) this.platforms.push({ kind: "rect", y: p.y, c: p.rect.c, ang: p.rect.ang, hl: p.rect.hl, hw: p.rect.hw });
     }
-    const wt = T.waterTex().clone(); wt.needsUpdate = true; wt.repeat.set(0.25, 0.25);
-    this.poolMat = std({ color: "#62c3dc", roughness: 0.05, metalness: 0.05, transparent: true, opacity: 0.72, map: wt, envMapIntensity: 1.6 });
-    for (const poly of [P.main.poly, P.spa.poly]) {
-      const m = this.flatPoly(poly, y, this.poolMat); const g = m.geometry as THREE.BufferGeometry, p = g.getAttribute("position") as THREE.BufferAttribute, uv = g.getAttribute("uv") as THREE.BufferAttribute;
-      for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getZ(i)); m.name = "pool-water"; this.scene.add(m);
-    }
-    // loungers + copper-canvas umbrellas on the south deck
-    const frame = std({ color: "#2b2b2b", roughness: 0.5, metalness: 0.6 }), cushion = std({ color: "#f1e7d2", roughness: 0.8 }), canvas = std({ color: "#b8693d", roughness: 0.8, side: THREE.DoubleSide });
-    for (let i = 0; i < 6; i++) {
-      const e = b.eMin + 2 + i * ((b.eMax - b.eMin - 4) / 5), n = b.nMin - 2.6;
-      const l = new THREE.Group(); l.position.set(e, y + 0.12, -n);
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.3, 1.9), frame); base.position.y = 0.2; l.add(base);
-      const c = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.1, 1.3), cushion); c.position.set(0, 0.4, 0.3); l.add(c);
-      const back = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.1, 0.7), cushion); back.position.set(0, 0.6, -0.55); back.rotation.x = -0.7; l.add(back);
-      l.traverse((o) => { o.castShadow = true; }); this.scene.add(l);
-      if (i % 2 === 0) { const u = new THREE.Group(); u.position.set(e + 1.3, y + 0.12, -n); const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.5, 6), frame); pole.position.y = 1.25; u.add(pole); const top = new THREE.Mesh(new THREE.ConeGeometry(1.4, 0.5, 8, 1, true), canvas); top.position.y = 2.45; top.castShadow = true; u.add(top); this.scene.add(u); }
-    }
+  }
+  private buildHorseFarm(): void {
+    const hf = buildHorseFarm(this.horseL, (e, n) => this.terrain.heightAt(e, n), this.loader);
+    this.horse = hf; this.scene.add(hf.group);
+    for (const [a, b] of hf.walls) this.col.addWall(a, b, 0.12, "fence");
+    for (const r of hf.solids) this.col.addRect(r, "barn");
   }
   private buildTennis(): void {
     for (const t of this.data.tennis) {
@@ -652,8 +834,23 @@ export class OwScene {
   }
   private buildParking(): void {
     const p = this.data.parking;
-    const m = this.drapedPoly(p.poly, 2, 0.1, std({ map: T.asphaltTex(), color: "#9a9792", roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), (e, n) => [e / 8, n / 8]);
+    const m = this.drapedPoly(p.poly, 1.5, 0.1, roadMaterial("lot", this.ru, true), (e, n) => [e / 8, n / 8]);
     m.name = "parking"; this.scene.add(m);
+    // granite curbs around the lot edge
+    const curbM = std({ map: T.concreteTex(), color: "#c9c2b4", roughness: 0.85 });
+    const curbs: THREE.BufferGeometry[] = [];
+    for (let i = 1; i < p.poly.length; i++) {
+      const a = p.poly[i - 1]!, b = p.poly[i]!, L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const k = Math.max(1, Math.ceil(L / 3));
+      for (let q = 0; q < k; q++) {
+        const e0 = a[0] + ((b[0] - a[0]) * q) / k, n0 = a[1] + ((b[1] - a[1]) * q) / k, e1 = a[0] + ((b[0] - a[0]) * (q + 1)) / k, n1 = a[1] + ((b[1] - a[1]) * (q + 1)) / k;
+        const len = Math.hypot(e1 - e0, n1 - n0); if (len < 0.2) continue;
+        const ce = (e0 + e1) / 2, cn = (n0 + n1) / 2, y = Math.max(this.terrain.heightAt(e0, n0), this.terrain.heightAt(e1, n1));
+        const g = new THREE.BoxGeometry(len + 0.05, 0.42, 0.3); g.rotateY(Math.atan2(n1 - n0, e1 - e0)); g.translate(ce, y + 0.02, -cn);
+        curbs.push(g.toNonIndexed());
+      }
+    }
+    if (curbs.length) { const cm = new THREE.Mesh(mergeGeometries(curbs), curbM); cm.castShadow = cm.receiveShadow = true; cm.name = "curbs"; this.scene.add(cm); }
     // painted stalls along the lot's long axis
     const { c, ang, len } = orientedRect(p.poly);
     const lineM = std({ color: "#f1ede2", roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
@@ -737,6 +934,7 @@ export class OwScene {
       for (const [k, h] of [[0, 0.55], [1, 1.05]] as const) { p.set(r.e, y + h, -r.n); rm.setMatrixAt(i * 2 + k, m4.compose(p, q, s.set(r.len, 1, 1))); }
     });
     rm.castShadow = true; rm.computeBoundingSphere(); this.scene.add(rm);
+    for (const r of rails) { const ca = Math.cos(r.ang) * r.len / 2, sa = Math.sin(r.ang) * r.len / 2; this.col.addWall([r.e - ca, r.n - sa], [r.e + ca, r.n + sa], 0.1, "fence"); }
     this.stats.fencePosts = posts.length;
   }
   private buildEntranceSign(): void {

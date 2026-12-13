@@ -28,6 +28,20 @@ export function interiorZone(x: number, z: number): InteriorZone {
   return null;
 }
 
+/** walkable floor of the Blender clubhouse interior (hall 5.5 m wide, archway, bar room minus banquettes / stools) */
+export function heroInteriorWalkable(x: number, z: number): boolean {
+  const hall = Math.abs(x) <= 2.2 && z <= -0.35 && z >= -8.6;
+  const arch = Math.abs(x) <= 1.4 && z <= -7.6 && z >= -9.0;
+  const bar = Math.abs(x) <= 4.95 && z <= -8.6 && z >= -13.45;
+  const banq = Math.abs(x) >= 3.55 && z <= -8.7 && z >= -13.9;
+  return (hall || arch || (bar && !banq));
+}
+export function heroInteriorZone(x: number, z: number): InteriorZone {
+  if (z > -1.4 && Math.abs(x) < 2) return "exit";
+  if (z < -12.6 && Math.abs(x) < 4) return "bar";
+  return null;
+}
+
 export class Interior {
   readonly scene = new THREE.Scene();
   private bartender = new THREE.Group();
@@ -51,6 +65,34 @@ export class Interior {
     this.buildBar();
   }
   spawn(): { x: number; z: number; yaw: number } { return { x: 0, z: -1.8, yaw: 0 }; }
+  /** true once the Blender clubhouse interior replaced the procedural rooms */
+  hero = false;
+  private cupY = 1.26;
+  walkable(x: number, z: number): boolean { return this.hero ? heroInteriorWalkable(x, z) : interiorWalkable(x, z); }
+  zone(x: number, z: number): InteriorZone { return this.hero ? heroInteriorZone(x, z) : interiorZone(x, z); }
+  /**
+   * Swap in clubhouse-interior.glb (Blender: entry doors at y = 8, log archway at y = 0, bar room y -10..0, copper bar at
+   * y = -6.6). Rotated 180 deg and shifted 8.3 m so the doors sit at z = -0.3 and the bar counter lands on z = -14.9,
+   * exactly where the procedural bar and the pour animation already are.
+   */
+  useHero(g: THREE.Object3D): void {
+    if (this.hero) return;
+    this.hero = true;
+    for (const c of [...this.scene.children]) if (!(c as THREE.Light).isLight && c !== this.bartender) c.visible = false;
+    const w = new THREE.Group(); w.add(g); w.rotation.y = Math.PI; w.position.z = -8.3; w.name = "hero-interior";
+    this.scene.add(w);
+    // warm practical lights where the Blender scene has its pendants / chandelier, cool fill from the back windows
+    const warm = new THREE.Color(1, 0.74, 0.46);
+    for (const [x, y, z, i] of [[0, 2.9, -4.3, 9], [0, 2.75, -11.5, 12], [0, 2.9, -16.4, 10], [-2.4, 2.1, -6.3, 2.5], [2.4, 2.1, -2.3, 2.5]] as const) {
+      const l = new THREE.PointLight(warm, i, 14, 1.6); l.position.set(x, y, z); this.scene.add(l);
+    }
+    const win = new THREE.PointLight(new THREE.Color(0.85, 0.92, 1), 6, 10, 1.6); win.position.set(0, 2.2, -17.6); this.scene.add(win);
+    this.cupY = 1.2;
+  }
+  useBartender(g: THREE.Object3D): void {
+    for (const c of this.bartender.children) c.visible = false;
+    this.bartender.add(g); this.bartender.position.set(0, 0, -15.65);
+  }
   private logs(len: number, h: number, r = 0.17): THREE.Group {
     const g = new THREE.Group();
     const skin = T.logSkinTex(); skin.repeat.set(1, Math.max(1, len / 3));
@@ -285,7 +327,7 @@ export class Interior {
     const vessel = new THREE.Mesh(isMule ? new THREE.CylinderGeometry(0.05, 0.045, 0.11, 16) : new THREE.CylinderGeometry(0.045, 0.038, 0.14, 16), isMule ? std({ color: "#c77a4c", metalness: 1, roughness: 0.3 }) : std({ color: "#e8f4ff", transparent: true, opacity: 0.4, roughness: 0.05 }));
     cup.add(vessel);
     if (!isMule) { const liq = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.034, 0.1, 16), std({ color: d.color, roughness: 0.1, transparent: true, opacity: 0.85 })); liq.position.y = -0.015; cup.add(liq); }
-    cup.position.set(0.4, 1.26, -14.8); cup.visible = false;
+    cup.position.set(0.4, this.cupY, -14.8); cup.visible = false;
     this.scene.add(cup);
     this.glass = cup as unknown as THREE.Mesh;
   }

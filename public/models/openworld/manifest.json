@@ -1,0 +1,17 @@
+{
+  "note": "Blender hero assets for Explore Stock Farm (Y-up, front +Z, ground y = 0, wheels named wheel_fl/fr/rl/rr). Listed files are loaded by src/openworld/hero-loader.ts; unlisted assets keep the procedural fallbacks.",
+  "files": [
+    "pickup-truck.glb",
+    "cybertruck.glb",
+    "golf-cart.glb",
+    "clubhouse-exterior.glb",
+    "clubhouse-interior.glb",
+    "bartender.glb",
+    "pine-hero-a.glb",
+    "pine-hero-b.glb",
+    "horse.glb",
+    "ranch-barn.glb",
+    "tennis-racket.glb",
+    "lounge-chair.glb"
+  ]
+}

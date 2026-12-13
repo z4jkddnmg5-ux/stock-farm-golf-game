@@ -9,8 +9,13 @@ import { DEG, buildSpawns, buildZones, headingVec, headingOf, parkedVehicles, zo
 import { SPECS, Vehicle, Walker, nearestVehicle, type DriveInput } from "./vehicle";
 import { RANGE_CLUBS, TennisRally, hitRangeBall, type RangeShot, type RangeTarget } from "./minigames";
 import { OwScene, loadOpenWorld, type OwLoaded } from "./scene3d";
-import { buildCart, buildTruck, type VehicleMesh } from "./vehicles3d";
-import { DRINKS, Interior, interiorWalkable, interiorZone } from "./interior";
+import { buildCart, buildTruck, driveHeroWheels, setVehicleLights, type VehicleMesh } from "./vehicles3d";
+import { OwRenderer } from "./render";
+import { Soundscape } from "./soundscape";
+import { DustTrail } from "./dust";
+import { SUN_DIR } from "../atmosphere";
+import { DRINKS, Interior } from "./interior";
+import { WHEEL_NAMES, conformHero, findWheels } from "./hero-loader";
 
 export interface OwHost {
   renderer: THREE.WebGLRenderer; tanner: Tanner; shared: SharedTerrain | null; base: string;
@@ -25,7 +30,12 @@ const el = (tag: string, cls = "", html = "") => { const e = document.createElem
 
 export class OpenWorld {
   active = false;
-  readonly camera = new THREE.PerspectiveCamera(55, 1, 0.1, 80000);
+  readonly camera = new THREE.PerspectiveCamera(55, 1, 0.3, 30000);
+  readonly rr: OwRenderer;
+  readonly audio = new Soundscape();
+  private dust = new DustTrail();
+  private lastDt = 1 / 60;
+  private camDist = 4.6; private camFov = 55; private lookVel = new THREE.Vector3(); private impactT = 0;
   readonly world: OwScene;
   interior: Interior | null = null;
   where: Where = "outside";
@@ -53,8 +63,14 @@ export class OpenWorld {
   private fp = { x: 0, z: -1.8, yaw: 0, pitch: -0.05 };
   constructor(private host: OwHost, L: OwLoaded) {
     this.world = new OwScene(L, host.renderer, host.shared, host.base);
+    this.rr = new OwRenderer(host.renderer);
+    this.rr.setupSun(this.world.sun);
+    this.world.scene.add(this.dust.points);
     this.zones = buildZones(L.data);
     this.spawns = buildSpawns(L.data, L.road);
+    // pool: stand on clear pavers at the spa corner looking across the lap lanes to the pavilion + bar (as in the club photo)
+    const ps = this.spawns.find((s) => s.id === "pool"), pl = this.world.poolL.spawn;
+    if (ps) { const [e, n] = this.world.col.findClear(pl.e, pl.n, 1.0, (a, b) => !this.world.waterAt(a, b) && this.world.inPoolClub(a, b, -1)); ps.e = e; ps.n = n; ps.heading = pl.heading; }
     const sp = this.spawns[0]!;
     this.player = new Walker(sp.e, sp.n, sp.heading, this.world.groundAt(sp.e, sp.n));
     for (const p of parkedVehicles(L.data, L.road)) {
@@ -63,6 +79,11 @@ export class OpenWorld {
       this.world.scene.add(mesh.root);
       this.vehicles.push({ v, mesh });
       this.syncVehicle(v, mesh, 0);
+      // GA-39 hero vehicles drop in over the procedural fallbacks when shipped
+      const ld = this.world.loader, adopt = (g: THREE.Group | null) => this.adoptHeroVehicle(mesh, g);
+      if (p.kind === "truck") {
+        if (mesh.skins) { void ld.swapInto(mesh.skins.ranch, "pickupTruck").then(adopt); void ld.swapInto(mesh.skins.cyber, "cybertruck").then(adopt); }
+      } else void ld.swapInto(mesh.body, "golfCart").then(adopt);
     }
     this.buildHud();
     this.bindInput();
@@ -72,6 +93,8 @@ export class OpenWorld {
     const L = await loadOpenWorld(host.base);
     const ow = new OpenWorld(host, L);
     await ow.world.ready;
+    // compile every world program up front (parallel where KHR_parallel_shader_compile exists) so the first frame doesn't hitch
+    try { await host.renderer.compileAsync(ow.world.scene, ow.camera); } catch { /* older drivers: compile on first draw */ }
     return ow;
   }
   readonly probe = { height: (e: number, n: number) => this.world.groundAt(e, n), ground: (e: number, n: number) => this.world.ground.classify(e, n) };
@@ -150,17 +173,39 @@ export class OpenWorld {
     c.mesh.skins.ranch.visible = c.v.skin === "ranch"; c.mesh.skins.cyber.visible = c.v.skin === "cyber";
     this.toast(c.v.skin === "cyber" ? "Cybertruck" : "Ranch Pickup", "Skin swapped");
   }
+  /** wire a Blender vehicle: its wheel_fl/fr/rl/rr nodes take over rolling + steering, its lamps join the light rig */
+  private adoptHeroVehicle(m: VehicleMesh, g: THREE.Group | null): void {
+    if (!g) return;
+    const w = findWheels(g), nodes = WHEEL_NAMES.map((k) => w[k]);
+    g.updateMatrixWorld(true);
+    if (nodes.every((n) => !!n)) {
+      const sz = new THREE.Box3().setFromObject(nodes[0]!).getSize(new THREE.Vector3());
+      (m.hero ??= []).push({ nodes: nodes as THREE.Object3D[], base: nodes.map((n) => n!.quaternion.clone()), r: Math.max(0.15, sz.y / 2), spin: 0 });
+      for (const wh of m.wheels) if (wh.parent) wh.parent.visible = false;
+    }
+    g.traverse((o) => {
+      const mm = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (!(o as THREE.Mesh).isMesh || !mm || Array.isArray(mm) || !mm.emissive) return;
+      const nm = (mm.name || "").toLowerCase();
+      if (/headlight|front_lightbar|lens_clear/.test(nm) && !m.lights.head.includes(mm)) { if (mm.emissive.getHex() === 0) mm.emissive.set("#fff2d8"); m.lights.head.push(mm); }
+      else if (/tail|rear_lightbar|brake/.test(nm) && !m.lights.brake.includes(mm)) { if (mm.emissive.getHex() === 0) mm.emissive.set("#ff1a0a"); m.lights.brake.push(mm); }
+    });
+  }
   private syncVehicle(v: Vehicle, m: VehicleMesh, dt: number): void {
     m.root.position.set(v.e, v.y, -v.n);
     m.root.rotation.order = "YXZ";
     m.root.rotation.set(v.pitch, -v.heading * DEG, -v.roll);
+    m.body.rotation.set(v.bodyPitch, 0, v.bodyRoll);
+    m.body.position.y = -Math.abs(v.bodyRoll) * 0.4 - Math.max(0, -v.bodyPitch) * 0.3;
     for (const w of m.wheels) w.rotation.x -= (v.speed * dt) / m.radius;
     for (const f of m.front) f.rotation.y = -v.steer * DEG;
+    driveHeroWheels(m, v.speed * dt, -v.steer * DEG);
+    setVehicleLights(m, v.braking, v.occupied);
   }
 
   // ---------------- per frame ----------------
   update(dt: number): void {
-    this.t += dt;
+    this.t += dt; this.lastDt = dt;
     if (this.toastT > 0) { this.toastT -= dt; if (this.toastT <= 0) $("ow-toast").classList.add("hide"); }
     if (this.where === "interior") { this.updateInterior(dt); return; }
     const k = this.keys;
@@ -170,7 +215,7 @@ export class OpenWorld {
       const inp: DriveInput = { throttle: Math.max(0, fwd), brake: Math.max(0, -fwd), steer: side, handbrake: k.has(" ") };
       const v = this.car.v, pe = v.e, pn = v.n;
       v.step(inp, dt, this.probe);
-      if (this.world.blocked(v.e, v.n)) { v.e = pe; v.n = pn; v.speed = -v.speed * 0.2; }
+      this.collideCar(this.car, pe, pn);
       const td = this.world.terrain;
       v.e = Math.max(td.eMin + 5, Math.min(td.eMax - 5, v.e)); v.n = Math.max(td.nMin + 5, Math.min(td.nMax - 5, v.n));
       this.player.e = v.e; this.player.n = v.n; this.player.y = v.y;
@@ -179,9 +224,14 @@ export class OpenWorld {
       const pe = this.player.e, pn = this.player.n;
       this.player.step({ fwd: Math.max(-1, Math.min(1, fwd)), side: Math.max(-1, Math.min(1, side)), sprint: k.has("shift"), walk: k.has("alt"), camHeading: this.camYaw }, dt,
         (e, n) => this.world.groundAt(e, n), (e, n) => this.world.waterAt(e, n), (e, n) => this.world.blocked(e, n));
-      for (const { v } of this.vehicles) if (v.distanceTo(this.player.e, this.player.n) < 0.2) { this.player.e = pe; this.player.n = pn; }
+      // solid props / trunks / fences / walls, then the parked vehicles (two circles each)
+      let [e, n] = this.world.collide(this.player.e, this.player.n, 0.32);
+      for (const { v } of this.vehicles) for (const [ce, cn, r] of this.carCircles(v)) { const d = Math.hypot(e - ce, n - cn), m = r + 0.32; if (d < m) { const k = d > 1e-4 ? (m - d) / d : 0; e += (e - ce) * k; n += (n - cn) * k; } }
+      if (this.world.blocked(e, n)) { e = pe; n = pn; }
+      this.player.e = e; this.player.n = n; this.player.y = this.world.groundAt(e, n) > this.player.y + 0.6 && !this.player.swimming ? this.player.y : this.player.y;
     }
     for (const c of this.vehicles) this.syncVehicle(c.v, c.mesh, c === this.car ? dt : 0);
+    this.updateDust(dt);
     this.placeTanner(dt);
     if (this.ctl === "range") this.updateRange(dt);
     if (this.ctl === "tennis") this.updateTennis(dt);
@@ -189,9 +239,14 @@ export class OpenWorld {
     this.zone = this.ctl === "foot" || this.ctl === "drive" ? zoneAt(this.zones, this.player.e, this.player.n) : null;
     this.updatePrompt();
     this.updateCamera(dt);
-    this.world.focus(new THREE.Vector3(this.player.e, this.player.y, -this.player.n));
+    const pv = new THREE.Vector3(this.player.e, this.player.y, -this.player.n);
+    const sunDir = new THREE.Vector3(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z);
+    this.rr.focus(this.world.sun, pv, sunDir, this.ctl === "drive");
+    this.world.shadowFocus(pv, this.rr.shadowHalf);
+    this.world.view(this.camera, pv, this.rr.shadowHalf);
     this.world.update(dt, this.t);
     this.updateHud();
+    this.updateAudio(dt);
   }
   private placeTanner(dt: number): void {
     const t = this.host.tanner, p = this.player;
@@ -213,45 +268,124 @@ export class OpenWorld {
     for (const c of t.children) if (c.name.startsWith("club-")) c.visible = on && c.name === "club-" + t.cat;
     if (on) t.setClub(t.cat);
   }
-  private camTarget(): { pos: THREE.Vector3; look: THREE.Vector3; lerp: number } {
-    const p = this.player;
-    let dist = 4.6, height = 1.9, lookH = 1.45, lerp = 6;
-    if (this.ctl === "drive" && this.car) { const truck = this.car.v.kind === "truck"; dist = truck ? 10 : 6.2; height = truck ? 3.4 : 2.5; lookH = truck ? 1.6 : 1.2; lerp = 8; }
-    if (p.swimming) { lookH = 0.4; height = 1.4; }
-    const yaw = this.camYaw * DEG, pitch = this.camPitch;
-    const look = new THREE.Vector3(p.e, p.y + lookH, -p.n);
-    const back = new THREE.Vector3(-Math.sin(yaw), 0, Math.cos(yaw)); // opposite of heading (three: north = -z)
-    const pos = look.clone().addScaledVector(back, dist * Math.cos(pitch)).add(new THREE.Vector3(0, height - lookH + dist * Math.sin(pitch) - 0.6, 0));
-    const g = this.world.groundAt(pos.x, -pos.z);
-    if (pos.y < g + 0.6) pos.y = g + 0.6;
-    return { pos, look, lerp };
+  /** two collision circles along a vehicle's long axis (e, n, r) */
+  private carCircles(v: Vehicle): [number, number, number][] {
+    const [fe, fn] = v.forward(), truck = v.kind === "truck", r = truck ? 1.08 : 0.7, off = truck ? 1.75 : 0.62;
+    return [[v.e + fe * off, v.n + fn * off, r], [v.e - fe * off, v.n - fn * off, r]];
   }
+  /** push the driven vehicle out of solids + parked vehicles; bounce + scrub speed on impact */
+  private collideCar(c: { v: Vehicle; mesh: VehicleMesh }, pe: number, pn: number): void {
+    const v = c.v;
+    let de = 0, dn = 0;
+    for (const [ce, cn, r] of this.carCircles(v)) {
+      const [re, rn] = this.world.collide(ce + de, cn + dn, r, (tag) => tag === "grass");
+      de += re - (ce + de); dn += rn - (cn + dn);
+      for (const o of this.vehicles) {
+        if (o === c) continue;
+        for (const [oe, on, orr] of this.carCircles(o.v)) { const x = ce + de - oe, y = cn + dn - on, d = Math.hypot(x, y), m = r + orr; if (d < m && d > 1e-4) { de += (x / d) * (m - d); dn += (y / d) * (m - d); } }
+      }
+    }
+    const push = Math.hypot(de, dn);
+    if (push > 1e-3) {
+      v.e += de; v.n += dn;
+      if (this.world.blocked(v.e, v.n)) { v.e = pe; v.n = pn; }
+      const [fe, fn] = v.forward(), into = -(de * fe + dn * fn) / push * Math.sign(v.speed || 1);
+      if (into > 0.3 && Math.abs(v.speed) > 1.5) {
+        if (this.impactT <= 0) { this.audio.impact(Math.min(1, Math.abs(v.speed) / 15)); this.impactT = 0.4; }
+        v.speed = -v.speed * 0.22;
+      } else v.speed *= 0.985;
+    } else if (this.world.blocked(v.e, v.n)) { v.e = pe; v.n = pn; v.speed = -v.speed * 0.2; }
+  }
+  private updateDust(dt: number): void {
+    const c = this.car;
+    if (c && this.where === "outside") {
+      const v = c.v;
+      if (v.dust > 0.12 && Math.abs(v.speed) > 1.2) {
+        const [fe, fn] = v.forward(), [re, rn] = v.right(), back = v.kind === "truck" ? 1.9 : 0.8, tw = v.kind === "truck" ? 0.85 : 0.5;
+        const pts = [-1, 1].map((s) => new THREE.Vector3(v.e - fe * back + re * tw * s, v.y, -(v.n - fn * back + rn * tw * s)));
+        this.dust.emit(dt, pts, v.dust * (v.kind === "truck" ? 90 : 40), new THREE.Vector3(-fe * v.speed * 0.15, 0, fn * v.speed * 0.15));
+      }
+    }
+    this.dust.update(dt);
+  }
+  private updateAudio(dt: number): void {
+    this.impactT -= dt;
+    const c = this.car, pc = this.world.data.pool.main.c;
+    this.audio.update(dt, {
+      where: this.where, driving: !!c, kind: c ? c.v.kind : null,
+      speed: c ? c.v.speed : 0, throttle: c ? c.v.throttleAmt : 0, dust: c ? c.v.dust : 0, slip: c ? c.v.slip : 0,
+      nearWater: Math.max(0, 1 - Math.hypot(this.player.e - pc[0], this.player.n - pc[1]) / 30),
+      walking: c ? 0 : Math.min(1, this.player.speed / 5),
+    });
+  }
+  private camTarget(): { look: THREE.Vector3; dist: number; height: number; fov: number } {
+    const p = this.player;
+    let dist = 4.4, height = 0.55, lookH = 1.5, fov = 55;
+    if (this.ctl === "drive" && this.car) {
+      const truck = this.car.v.kind === "truck", sp = Math.abs(this.car.v.speed);
+      dist = (truck ? 8.6 : 5.6) + Math.min(3.5, sp * 0.12); height = truck ? 1.7 : 1.2; lookH = truck ? 1.7 : 1.25;
+      fov = 55 + Math.min(16, sp * 0.55);
+    } else if (p.speed > 4.5) { dist = 4.9; fov = 60; }
+    if (p.swimming) { lookH = 0.45; height = 0.9; }
+    return { look: new THREE.Vector3(p.e, p.y + lookH, -p.n), dist, height, fov };
+  }
+  /** largest camera distance along the boom that keeps the lens clear of terrain, buildings, walls and props */
+  private boomClear(look: THREE.Vector3, dir: THREE.Vector3, want: number): number {
+    let ok = want;
+    const steps = Math.ceil(want / 0.35);
+    for (let i = 1; i <= steps; i++) {
+      const d = (i / steps) * want, x = look.x + dir.x * d, y = look.y + dir.y * d, z = look.z + dir.z * d;
+      const e = x, n = -z, g = this.world.groundAt(e, n);
+      const solid = this.world.blocked(e, n) || this.world.col.hit(e, n, 0.3, (t) => t === "tree" || t === "boulder" || t === "post" || t === "rope");
+      if (solid && y < this.solidTop(e, n)) { ok = Math.max(0.9, d - 0.45); break; }
+      if (y < g + 0.35) { ok = Math.max(0.9, d - 0.3); break; }
+    }
+    return ok;
+  }
+  private solidTop(e: number, n: number): number { return this.world.blocked(e, n) ? this.world.terrain.heightAt(e, n) + 40 : this.world.groundAt(e, n) + 3.2; }
   private updateCamera(dt: number): void {
     if (this.ctl === "range" || this.ctl === "tennis") return; // those modes drive the camera themselves
-    // GTA follow: swing behind the direction of travel unless the player has dragged recently
+    // GTA follow: swing behind the direction of travel unless the player has dragged recently (spring-damped orbit)
     this.camDragT -= dt;
-    const moving = this.ctl === "drive" ? Math.abs(this.car?.v.speed ?? 0) > 1 : this.player.speed > 0.5;
-    if (this.camDragT <= 0 && moving) {
-      const h = this.ctl === "drive" && this.car ? (this.car.v.speed < 0 ? this.car.v.heading : this.car.v.heading) : this.player.heading;
-      let d = ((h - this.camYaw + 540) % 360) - 180;
-      this.camYaw += d * Math.min(1, dt * (this.ctl === "drive" ? 3 : 1.6));
-      this.camPitch += (0.2 - this.camPitch) * Math.min(1, dt * 1.5);
-      void d;
+    const driving = this.ctl === "drive" && this.car;
+    const sp = driving ? Math.abs(this.car!.v.speed) : this.player.speed;
+    if (this.camDragT <= 0 && sp > (driving ? 1 : 0.5)) {
+      const h = driving ? (this.car!.v.speed < -0.5 ? this.car!.v.heading : this.car!.v.velHeading) : this.player.heading;
+      const d = ((h - this.camYaw + 540) % 360) - 180;
+      const rate = driving ? 2.2 + Math.min(2.5, sp * 0.12) : 1.5;
+      this.camYaw += d * (1 - Math.exp(-dt * rate));
+      this.camPitch += (0.2 - this.camPitch) * (1 - Math.exp(-dt * 1.4));
     }
     const tg = this.camTarget();
-    if (this.snapCam) { this.camPos.copy(tg.pos); this.camLook.copy(tg.look); this.snapCam = false; }
-    else { const k = Math.min(1, dt * tg.lerp); this.camPos.lerp(tg.pos, k); this.camLook.lerp(tg.look, Math.min(1, dt * 12)); }
+    // look point: critically damped spring (no lag jitter at speed, settles without overshoot)
+    if (this.snapCam) { this.camLook.copy(tg.look); this.lookVel.set(0, 0, 0); this.camDist = tg.dist; this.camFov = tg.fov; }
+    else {
+      const w = driving ? 16 : 12, x = this.camLook.clone().sub(tg.look);
+      const acc = x.multiplyScalar(-w * w).addScaledVector(this.lookVel, -2 * w);
+      this.lookVel.addScaledVector(acc, Math.min(dt, 0.05)); this.camLook.addScaledVector(this.lookVel, Math.min(dt, 0.05));
+      if (this.camLook.distanceTo(tg.look) > 6) { this.camLook.copy(tg.look); this.lookVel.set(0, 0, 0); }
+    }
+    const yaw = this.camYaw * DEG, pitch = this.camPitch + Math.atan2(tg.height, tg.dist);
+    const dir = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).normalize();
+    const clear = this.boomClear(this.camLook, dir, tg.dist);
+    // pull in instantly when blocked, ease back out when clear
+    this.camDist = clear < this.camDist ? clear : this.camDist + (clear - this.camDist) * (1 - Math.exp(-dt * 2.5));
+    if (this.snapCam) this.camDist = clear;
+    this.camFov += (tg.fov - this.camFov) * (1 - Math.exp(-dt * 3));
+    if (Math.abs(this.camera.fov - this.camFov) > 0.01) { this.camera.fov = this.camFov; this.camera.updateProjectionMatrix(); }
+    this.camPos.copy(this.camLook).addScaledVector(dir, this.camDist);
+    const g = this.world.groundAt(this.camPos.x, -this.camPos.z);
+    if (this.camPos.y < g + 0.35) this.camPos.y = g + 0.35;
+    this.snapCam = false;
     this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);
     this.world.occludeTrees(this.camPos, this.camLook);
   }
   render(): void {
-    const r = this.host.renderer, cv = r.domElement;
-    const w = cv.clientWidth || cv.width, h = cv.clientHeight || cv.height;
-    if (Math.abs(this.camera.aspect - w / h) > 1e-3) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
+    const r = this.host.renderer;
     r.setRenderTarget(null);
     r.autoClear = true;
-    r.info.autoReset = false; r.info.reset();
-    r.render(this.where === "interior" && this.interior ? this.interior.scene : this.world.scene, this.camera);
+    const inside = this.where === "interior" && this.interior;
+    this.rr.render(inside ? this.interior!.scene : this.world.scene, this.camera, this.lastDt, inside ? 1.3 : 1.08);
   }
 
   // ---------------- interactions ----------------
@@ -277,7 +411,7 @@ export class OpenWorld {
     if (pr) { b.classList.remove("hide"); $("ow-prompt-label").textContent = pr.label; } else b.classList.add("hide");
     if (this.player.swimming && this.ctl === "foot") { b.classList.add("hide"); }
   }
-  act(): void { this.host.unlockAudio?.(); if (this.where === "interior") { this.interiorAct(); return; } this.prompt?.act(); }
+  act(): void { this.host.unlockAudio?.(); this.audio.unlock(); if (this.where === "interior") { this.interiorAct(); return; } this.prompt?.act(); }
 
   // ---------------- driving range ----------------
   private startRange(z: Zone): void {
@@ -402,6 +536,12 @@ export class OpenWorld {
     const head = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.012, 6, 24), new THREE.MeshStandardMaterial({ color: "#1f3a2b", roughness: 0.4 })); head.scale.set(0.8, 1.05, 1); head.position.y = 0.42; g.add(head);
     const strings = new THREE.Mesh(new THREE.CircleGeometry(0.135, 20), new THREE.MeshStandardMaterial({ color: "#eee", transparent: true, opacity: 0.35, side: THREE.DoubleSide })); strings.scale.set(0.8, 1.05, 1); strings.position.y = 0.42; g.add(strings);
     const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.28, 8), new THREE.MeshStandardMaterial({ color: "#c9a45c", roughness: 0.4 })); handle.position.y = 0.14; g.add(handle);
+    // Blender racket (lies flat along Z): stand it up along +Y, grip at the origin
+    void this.world.loader.load("tennisRacket").then((h) => {
+      if (!h) return;
+      for (const c of g.children) c.visible = false;
+      const w = new THREE.Group(); w.add(h); h.rotation.x = -Math.PI / 2; h.position.y = 0.34; g.add(w);
+    });
     return g;
   }
   private endTennis(walk = false): void {
@@ -440,7 +580,11 @@ export class OpenWorld {
   // ---------------- clubhouse interior ----------------
   enterInterior(direct: boolean): void {
     const go = () => {
-      if (!this.interior) this.interior = new Interior(this.host.renderer);
+      if (!this.interior) {
+        const it = new Interior(this.host.renderer); this.interior = it;
+        void this.world.loader.load("clubhouseInterior").then((g) => { if (g) it.useHero(g); });
+        void this.world.loader.load("bartender").then((g) => { if (g) it.useBartender(conformHero(g, { faceMinusZ: false })); });
+      }
       this.where = "interior";
       const s = this.interior.spawn(); this.fp = { x: s.x, z: s.z, yaw: 0, pitch: -0.04 };
       this.host.tanner.visible = false;
@@ -466,7 +610,7 @@ export class OpenWorld {
     setTimeout(() => { fn(); f.classList.remove("on"); }, 400);
   }
   private interiorAct(): void {
-    const z = interiorZone(this.fp.x, this.fp.z);
+    const z = this.interior ? this.interior.zone(this.fp.x, this.fp.z) : null;
     if (z === "exit") this.exitInterior();
     else if (z === "bar") this.openDrinks();
   }
@@ -488,13 +632,13 @@ export class OpenWorld {
     const sp = 1.6 * (k.has("shift") ? 1.6 : 1);
     const ya = this.fp.yaw;
     const dx = (Math.sin(ya) * fwd + Math.cos(ya) * side) * sp * dt, dz = (-Math.cos(ya) * fwd + Math.sin(ya) * side) * sp * dt;
-    if (interiorWalkable(this.fp.x + dx, this.fp.z)) this.fp.x += dx;
-    if (interiorWalkable(this.fp.x, this.fp.z + dz)) this.fp.z += dz;
+    if (it.walkable(this.fp.x + dx, this.fp.z)) this.fp.x += dx;
+    if (it.walkable(this.fp.x, this.fp.z + dz)) this.fp.z += dz;
     const bob = Math.abs(fwd) + Math.abs(side) > 0.1 ? Math.sin(this.t * 7) * 0.025 : 0;
     this.camera.position.set(this.fp.x, 1.66 + bob, this.fp.z);
     this.camera.rotation.order = "YXZ"; this.camera.rotation.set(this.fp.pitch, -this.fp.yaw, 0);
     it.update(dt, this.t);
-    const z = interiorZone(this.fp.x, this.fp.z), b = $("ow-prompt");
+    const z = it.zone(this.fp.x, this.fp.z), b = $("ow-prompt");
     if (z) { b.classList.remove("hide"); $("ow-prompt-label").textContent = z === "exit" ? "Exit to the Parking Lot" : "Order a Drink"; } else b.classList.add("hide");
     $("ow-loc").textContent = this.fp.z > -10 ? "Clubhouse · Entry Hall" : "Clubhouse · The Bar";
     $("ow-speed").textContent = "On foot";
@@ -507,7 +651,8 @@ export class OpenWorld {
     const hud = el("div", "hide"); hud.id = "ow-hud";
     hud.innerHTML = [
       "<div class='ow-top'><div class='ow-brand'><small>Stock Farm Club · Explore</small><b id='ow-loc'>Main Entrance</b><span id='ow-speed'></span></div>",
-      "<div class='ow-btns'><button id='ow-btn-map' class='ow-pill'>Map · Travel</button><button id='ow-btn-skin' class='ow-pill hide'>Cybertruck</button><button id='ow-btn-golf' class='ow-pill'>Golf</button></div></div>",
+      "<div class='ow-btns'><button id='ow-btn-map' class='ow-pill'>Map · Travel</button><button id='ow-btn-skin' class='ow-pill hide'>Cybertruck</button><button id='ow-btn-sound' class='ow-pill' aria-label='Toggle sound'>Sound · Off</button><button id='ow-btn-golf' class='ow-pill'>Golf</button></div></div>",
+      "<div id='ow-speedo' class='hide'><b id='ow-speedo-v'>0</b><small>MPH</small><i id='ow-speedo-bar'></i><em id='ow-speedo-s'></em></div>",
       "<canvas id='ow-mini' width='176' height='176'></canvas>",
       "<button id='ow-prompt' class='hide'><kbd>E</kbd><span id='ow-prompt-label'></span></button>",
       "<div id='ow-stick'><i></i></div>",
@@ -589,6 +734,13 @@ export class OpenWorld {
       : this.player.swimming ? "Swimming" : this.ctl === "range" ? "Driving Range" : this.ctl === "tennis" ? "Tennis" : this.player.speed > 4.5 ? "Sprinting" : this.player.speed > 0.3 ? "Walking" : "On foot";
     $("ow-speed").textContent = sp;
     $("ow-btn-skin").classList.toggle("hide", !(this.car && this.car.v.kind === "truck"));
+    const so = $("ow-speedo");
+    if (this.car && this.ctl === "drive") {
+      so.classList.remove("hide");
+      $("ow-speedo-v").textContent = String(Math.round(Math.abs(this.car.v.mph)));
+      ($("ow-speedo-bar") as HTMLElement).style.width = Math.round(Math.min(1, Math.abs(this.car.v.speed) / this.car.v.spec.maxSpeed.road) * 100) + "%";
+      $("ow-speedo-s").textContent = this.car.v.surface === "road" ? "PAVED" : this.car.v.surface.toUpperCase();
+    } else so.classList.add("hide");
     $("ow-btn-skin").textContent = this.car?.v.skin === "cyber" ? "Ranch Pickup" : "Cybertruck";
     this.drawMini();
   }
@@ -638,6 +790,9 @@ export class OpenWorld {
     $("ow-btn-map").addEventListener("click", () => this.toggleMap());
     $("ow-btn-skin").addEventListener("click", () => this.toggleSkin());
     $("ow-btn-golf").addEventListener("click", () => this.host.exitToGolf());
+    $("ow-btn-sound").addEventListener("click", () => { if (this.audio.unlocked) this.audio.toggle(); else this.audio.unlock(); $("ow-btn-sound").textContent = "Sound · " + (this.audio.enabled ? "On" : "Off"); });
+    const first = () => { if (!this.active) return; this.audio.unlock(); $("ow-btn-sound").textContent = "Sound · " + (this.audio.enabled ? "On" : "Off"); window.removeEventListener("pointerdown", first); window.removeEventListener("keydown", first); };
+    window.addEventListener("pointerdown", first); window.addEventListener("keydown", first);
     $("ow-map-close").addEventListener("click", () => $("ow-map").classList.add("hide"));
     $("ow-drinks-close").addEventListener("click", () => $("ow-drinks").classList.add("hide"));
   }

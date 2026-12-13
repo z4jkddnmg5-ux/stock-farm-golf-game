@@ -17,6 +17,8 @@ export const SPECS: Record<VehicleKind, VehicleSpec> = {
     maxSpeed: { road: 7, gravel: 7, path: 7, turf: 3.5, green: 1.2, water: 1, pasture: 3.5, native: 3 } },
 };
 export const ENTER_RADIUS = 3;
+/** lateral grip (1/s): how fast the direction of travel follows the body heading on each surface */
+export const GRIP: Record<Ground, number> = { road: 14, path: 11, green: 7, turf: 6.5, pasture: 5, native: 4.2, gravel: 4.6, water: 2 };
 
 export interface DriveInput { throttle: number; brake: number; steer: number; handbrake?: boolean }
 export interface GroundProbe { height(e: number, n: number): number; ground(e: number, n: number): Ground }
@@ -26,11 +28,19 @@ export class Vehicle {
   occupied = false; skin: "ranch" | "cyber" = "ranch";
   surface: Ground = "road";
   bumped = false;
+  /** direction of travel (deg) - lags the body heading on loose surfaces (gravel drift / slide) */
+  velHeading = 0;
+  /** visual suspension: body pitch (+ nose up) / roll (+ right side down) from accel / braking / cornering, rad */
+  bodyPitch = 0; bodyRoll = 0; private bpV = 0; private brV = 0;
+  braking = false; throttleAmt = 0; slip = 0; accelLong = 0; latAccel = 0;
+  /** 0..1 dust / gravel spray amount for particles + tire crunch audio */
+  dust = 0;
   constructor(readonly id: string, readonly spec: VehicleSpec, e: number, n: number, heading: number, probe?: GroundProbe) {
-    this.e = e; this.n = n; this.heading = heading;
+    this.e = e; this.n = n; this.heading = heading; this.velHeading = heading;
     this.y = probe ? probe.height(e, n) : 0;
     if (probe) this.settle(probe, 1);
   }
+  private speedPrev = 0;
   get kind(): VehicleKind { return this.spec.kind; }
   forward(): [number, number] { return [Math.sin(this.heading * DEG), Math.cos(this.heading * DEG)]; }
   right(): [number, number] { return [Math.cos(this.heading * DEG), -Math.sin(this.heading * DEG)]; }
@@ -63,10 +73,29 @@ export class Vehicle {
     const rate = 120 * dt;
     this.steer += Math.max(-rate, Math.min(rate, target - this.steer));
     // kinematic bicycle
+    const v0 = this.speedPrev;
     const yawRate = (this.speed / s.wheelbase) * Math.tan(this.steer * DEG); // rad/s
     this.heading = (this.heading + (yawRate / DEG) * dt + 360) % 360;
-    const [ne, nn] = this.forward();
-    this.e += ne * this.speed * dt; this.n += nn * this.speed * dt;
+    // surface grip: the direction of travel chases the body heading (crisp on asphalt, a little drift on gravel / turf)
+    const grip = GRIP[this.surface] * (inp.handbrake ? 0.35 : 1);
+    let dv = ((this.heading - this.velHeading + 540) % 360) - 180;
+    this.velHeading = (this.velHeading + dv * Math.min(1, grip * dt) + 360) % 360;
+    dv = ((this.heading - this.velHeading + 540) % 360) - 180;
+    this.slip = Math.abs(this.speed) > 0.5 ? dv : 0;
+    const vh = this.velHeading * DEG;
+    this.e += Math.sin(vh) * this.speed * dt; this.n += Math.cos(vh) * this.speed * dt;
+    // visual suspension dynamics: squat / dive on accel / braking, body roll in turns (critically damped springs)
+    this.accelLong = dt > 0 ? (this.speed - v0) / dt : 0;
+    this.latAccel = this.speed * yawRate;
+    const k = this.kind === "truck" ? 1 : 0.6;
+    const tp = Math.max(-0.07, Math.min(0.07, this.accelLong * 0.011 * k)), tr = Math.max(-0.09, Math.min(0.09, this.latAccel * 0.012 * k));
+    this.bpV += ((tp - this.bodyPitch) * 90 - this.bpV * 13) * dt; this.bodyPitch += this.bpV * dt;
+    this.brV += ((tr - this.bodyRoll) * 80 - this.brV * 12) * dt; this.bodyRoll += this.brV * dt;
+    this.braking = (inp.brake > 0 && this.speed > 0.2) || !!inp.handbrake;
+    this.throttleAmt = Math.max(0, thr);
+    const loose = this.surface === "gravel" || this.surface === "native" || this.surface === "pasture" ? 1 : this.surface === "turf" ? 0.35 : 0.08;
+    this.dust = Math.min(1, (Math.abs(this.speed) / 12) * loose + Math.abs(this.slip) / 25);
+    this.speedPrev = this.speed;
     this.settle(probe, dt);
   }
   /** four-wheel terrain contact: body height, pitch and roll from the DEM under each wheel, with a damped spring */
@@ -79,7 +108,7 @@ export class Vehicle {
     const tp = Math.atan2((fl + fr) / 2 - (bl + br) / 2, s.wheelbase);
     const tr = Math.atan2((fl + bl) / 2 - (fr + br) / 2, s.track);
     const k = Math.min(1, dt * 12);
-    if (dt >= 1) { this.y = target; this.pitch = tp; this.roll = tr; this.vy = 0; return; }
+    if (dt >= 1) { this.y = target; this.pitch = tp; this.roll = tr; this.vy = 0; this.velHeading = this.heading; this.bodyPitch = this.bodyRoll = this.bpV = this.brV = 0; return; }
     // spring-damper on height (the body floats over bumps, never sinks under the ground)
     const acc = (target - this.y) * 160 - this.vy * 22;
     this.vy += acc * dt; this.y += this.vy * dt;
