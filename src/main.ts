@@ -4,6 +4,7 @@ import "./style.css";
 import * as THREE from "three";
 import { Course, SharedTerrain, type HoleData, type SharedData, type Surface, type V3 } from "./course";
 import { World } from "./scene";
+import { DynamicResolution } from "./render-quality";
 import { Sfx } from "./audio";
 import { CLUBS, YD, aimDir, autoSelectClub, clearLipClub, club, recommendPower, simulateShot, yawTo, type ClubId, type CourseLike, type ShotResult } from "./physics";
 import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } from "./scoring";
@@ -297,8 +298,15 @@ async function boot(): Promise<void> {
   const pmode = params.get("practice");
   if (pmode === "range" || pmode === "putting") void enterPractice(pmode);
   let last = performance.now();
+  // dynamic resolution (phones / tablets / slow desktops): pixel ratio follows real frame time; ?pr=1.5 pins it for QA
+  const q = world.quality, pin = parseFloat(params.get("pr") ?? "");
+  if (pin > 0) world.setPixelRatio(pin);
+  const pr0 = world.renderer.getPixelRatio();
+  const dyn = pin > 0 ? null : new DynamicResolution(pr0, Math.min(q.prMin, pr0), Math.max(pr0, Math.min(q.prMax, window.devicePixelRatio || 1)));
   const loop = (now: number) => {
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const rawMs = now - last;
+    const dt = Math.min(0.05, rawMs / 1000); last = now;
+    if (dyn && !document.hidden && mode !== "loading" && dyn.sample(rawMs)) world.setPixelRatio(dyn.pr);
     tick(dt);
     world.update(dt);
     world.render();

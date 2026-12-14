@@ -72,14 +72,77 @@ const FRAG = [
   "}",
 ].join("\n");
 
+/** mesh density / texture budget for the mountain rings (from RenderQuality) */
+export interface MountainBudget { mtnFarStride: [number, number]; mtnNearStride: [number, number]; mtnFarSmallTex: boolean; anisotropy: number }
+
+/**
+ * Decimate one polar height ring (ring-major Int16 decimetres, m rings x n azimuths) by (sa, sr) with max pooling:
+ * every kept vertex takes the highest sample in its footprint, so peaks and ridgelines keep their full height
+ * (a coarse ring can only ever stand a touch prouder, never shaved). The first and last rings are always kept.
+ */
+export function decimateRing(h: Int16Array, off: number, n: number, radii: number[], sa: number, sr: number): { heights: Float32Array; radii: number[]; cols: number } {
+  const m = radii.length;
+  const rows: number[] = [];
+  for (let k = 0; k < m - 1; k += Math.max(1, sr)) rows.push(k);
+  if (rows[rows.length - 1] !== m - 1) rows.push(m - 1);
+  const cols = Math.ceil(n / Math.max(1, sa));
+  const out = new Float32Array(rows.length * cols);
+  const ha = Math.floor(Math.max(1, sa) / 2), hr = Math.floor(Math.max(1, sr) / 2);
+  rows.forEach((k, ki) => {
+    const k0 = ki === 0 ? k : Math.max(0, k - hr), k1 = ki === rows.length - 1 ? k : Math.min(m - 1, k + hr);
+    for (let c = 0; c < cols; c++) {
+      const i = c * sa;
+      let best = -32768;
+      for (let kk = k0; kk <= k1; kk++) for (let di = -ha; di <= ha; di++) {
+        const ii = (((i + di) % n) + n) % n;
+        const v = h[off + kk * n + ii]!;
+        if (v > best) best = v;
+      }
+      out[ki * cols + c] = best / 10;
+    }
+  });
+  return { heights: out, radii: rows.map((k) => radii[k]!), cols };
+}
+
+interface RingView { mesh: THREE.Mesh; m: number; cols: number; xz: Float32Array; full: Uint32Array; idx: THREE.BufferAttribute }
+
+/**
+ * Horizontal view culling for a ring: keep only the quads inside the camera's horizontal field of view (plus a
+ * margin), in the same outer -> inner painter's order. Pure function over flat arrays so it can be unit tested.
+ * Returns the number of indices written to dst.
+ */
+export function cullRing(xz: Float32Array, m: number, cols: number, full: Uint32Array, dst: Uint32Array, cx: number, cz: number, fx: number, fz: number, halfRad: number, nearKeep: number): number {
+  if (halfRad >= Math.PI / 2 - 1e-3) { dst.set(full); return full.length; }
+  const cos2 = Math.cos(halfRad) ** 2, nk2 = nearKeep * nearKeep;
+  const vis = new Uint8Array(m * cols);
+  for (let v = 0; v < m * cols; v++) {
+    const dx = xz[v * 2]! - cx, dz = xz[v * 2 + 1]! - cz, l2 = dx * dx + dz * dz;
+    if (l2 < nk2) { vis[v] = 1; continue; }
+    const d = dx * fx + dz * fz;
+    vis[v] = d > 0 && d * d >= cos2 * l2 ? 1 : 0;
+  }
+  let p = 0, q = 0;
+  for (let k = m - 2; k >= 0; k--) for (let c = 0; c < cols; c++, q += 6) {
+    const c1 = (c + 1) % cols;
+    if (vis[k * cols + c] || vis[k * cols + c1] || vis[(k + 1) * cols + c] || vis[(k + 1) * cols + c1]) {
+      for (let j = 0; j < 6; j++) dst[p++] = full[q + j]!;
+    }
+  }
+  return p;
+}
+
 export class Mountains {
   readonly group = new THREE.Group();
   readonly ready: Promise<void>;
   private mat: THREE.ShaderMaterial | null = null;
   private meta: MountainMeta | null = null;
+  private rings: RingView[] = [];
+  private viewKey = [NaN, NaN, NaN, NaN, NaN, NaN];
+  /** triangles currently submitted (after view culling) */
+  drawnTris = 0;
   texPaths: string[] = [];
 
-  constructor(base: string, mobile: boolean, onTex: (path: string) => THREE.Texture) {
+  constructor(base: string, budget: MountainBudget, onTex: (path: string) => THREE.Texture) {
     this.group.name = "mountains";
     this.group.visible = false;
     this.ready = (async () => {
@@ -88,10 +151,10 @@ export class Mountains {
         const buf = await (await fetch(base + meta.bin)).arrayBuffer();
         this.meta = meta;
         const h = new Int16Array(buf);
-        this.texPaths = [meta.texNear.path, mobile && meta.texFar.mobile ? meta.texFar.mobile : meta.texFar.path];
-        const farPath = mobile && meta.texFar.mobile ? meta.texFar.mobile : meta.texFar.path;
+        const farPath = budget.mtnFarSmallTex && meta.texFar.mobile ? meta.texFar.mobile : meta.texFar.path;
+        this.texPaths = [meta.texNear.path, farPath];
         const tN = onTex(meta.texNear.path), tF = onTex(farPath);
-        for (const t of [tN, tF]) { t.anisotropy = 16; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; }
+        for (const t of [tN, tF]) { t.anisotropy = budget.anisotropy; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; }
         this.mat = new THREE.ShaderMaterial({
           vertexShader: VERT, fragmentShader: FRAG, fog: false, depthTest: false, depthWrite: false,
           uniforms: {
@@ -102,9 +165,9 @@ export class Mountains {
             uHazeK: { value: 1 / 45000 }, uHazeMax: { value: 0.36 },
           },
         });
-        const off = 0;
-        const far = this.ring(h, off + meta.near.n * meta.near.radii.length, meta.far.n, meta.far.radii, mobile ? 2 : 1);
-        const near = this.ring(h, off, meta.near.n, meta.near.radii, 1);
+        const [fa, fr] = budget.mtnFarStride, [na, nr] = budget.mtnNearStride;
+        const far = this.ring(decimateRing(h, meta.near.n * meta.near.radii.length, meta.far.n, meta.far.radii, fa, fr));
+        const near = this.ring(decimateRing(h, 0, meta.near.n, meta.near.radii, na, nr));
         far.renderOrder = -9; near.renderOrder = -8;
         this.group.add(far, near);
         this.group.visible = true;
@@ -115,30 +178,66 @@ export class Mountains {
   }
 
   /** one polar ring: vertices ring-major, triangles emitted outer band first (painter's order about the centre) */
-  private ring(h: Int16Array, off: number, n: number, radii: number[], stride: number): THREE.Mesh {
-    const m = radii.length, cols = Math.ceil(n / stride);
-    const pos = new Float32Array(m * cols * 3);
+  private ring(d: { heights: Float32Array; radii: number[]; cols: number }): THREE.Mesh {
+    const radii = d.radii, m = radii.length, cols = d.cols;
+    const pos = new Float32Array(m * cols * 3), xz = new Float32Array(m * cols * 2);
     for (let k = 0; k < m; k++) for (let c = 0; c < cols; c++) {
-      const i = c * stride, a = (i / n) * Math.PI * 2, r = radii[k]!, q = (k * cols + c) * 3;
-      pos[q] = r * Math.sin(a); pos[q + 1] = h[off + k * n + i]! / 10; pos[q + 2] = -r * Math.cos(a);
+      const a = (c / cols) * Math.PI * 2, r = radii[k]!, v = k * cols + c, q = v * 3;
+      pos[q] = r * Math.sin(a); pos[q + 1] = d.heights[v]!; pos[q + 2] = -r * Math.cos(a);
+      xz[v * 2] = pos[q]!; xz[v * 2 + 1] = pos[q + 2]!;
     }
-    const idx = new Uint32Array((m - 1) * cols * 6);
+    const full = new Uint32Array((m - 1) * cols * 6);
     let p = 0;
     for (let k = m - 2; k >= 0; k--) for (let c = 0; c < cols; c++) {
       const c1 = (c + 1) % cols;
-      const a = k * cols + c, b = k * cols + c1, d = (k + 1) * cols + c, e = (k + 1) * cols + c1;
+      const a = k * cols + c, b = k * cols + c1, dd = (k + 1) * cols + c, e = (k + 1) * cols + c1;
       // counter-clockwise seen from above (+Y): up-facing normals, front faces toward a viewer near the centre
-      idx[p++] = a; idx[p++] = b; idx[p++] = d; idx[p++] = b; idx[p++] = e; idx[p++] = d;
+      full[p++] = a; full[p++] = b; full[p++] = dd; full[p++] = b; full[p++] = e; full[p++] = dd;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    g.setIndex(new THREE.BufferAttribute(idx, 1));
-    g.computeVertexNormals();
+    g.setIndex(new THREE.BufferAttribute(full, 1));
+    g.computeVertexNormals(); // normals from the full grid, before the index turns view-dependent
+    const idx = new THREE.BufferAttribute(full.slice(), 1);
+    idx.setUsage(THREE.DynamicDrawUsage);
+    g.setIndex(idx);
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, this.mat!);
     mesh.frustumCulled = false;
+    this.rings.push({ mesh, m, cols, xz, full, idx });
     return mesh;
   }
+
+  private tmpM = new THREE.Matrix4(); private tmpP = new THREE.Vector3(); private tmpF = new THREE.Vector3();
+  /**
+   * Re-cull both rings to the camera's horizontal view (call once per frame; it only rebuilds when the camera has
+   * moved ~60 m, turned, or changed lens). Steep views (overhead map) draw the full rings.
+   */
+  updateView(cam: THREE.PerspectiveCamera): void {
+    if (!this.rings.length || !this.group.visible) return;
+    this.tmpM.copy(this.group.matrixWorld).invert();
+    const p = this.tmpP.setFromMatrixPosition(cam.matrixWorld).applyMatrix4(this.tmpM);
+    const f = cam.getWorldDirection(this.tmpF).transformDirection(this.tmpM);
+    const pitch = Math.asin(Math.max(-1, Math.min(1, f.y)));
+    const hl = Math.hypot(f.x, f.z) || 1, fx = f.x / hl, fz = f.z / hl;
+    const halfV = (cam.fov * Math.PI) / 360, halfH = Math.atan(Math.tan(halfV) * cam.aspect);
+    const margin = 0.38; // ~22 deg each side: the camera can turn / drift this far before the next rebuild
+    const half = Math.abs(pitch) > 0.6 ? Math.PI : halfH + margin;
+    const k = this.viewKey, yaw = Math.atan2(fx, fz);
+    let dy = Math.abs(yaw - k[2]!); if (dy > Math.PI) dy = 2 * Math.PI - dy;
+    if (Math.hypot(p.x - k[0]!, p.z - k[1]!) < 60 && dy < margin * 0.45 && Math.abs(half - k[3]!) < 0.02 && Math.abs(p.y - k[4]!) < 400) return;
+    k[0] = p.x; k[1] = p.z; k[2] = yaw; k[3] = half; k[4] = p.y;
+    this.drawnTris = 0;
+    for (const r of this.rings) {
+      const arr = r.idx.array as Uint32Array;
+      const n = cullRing(r.xz, r.m, r.cols, r.full, arr, p.x, p.z, fx, fz, half, 450);
+      r.idx.clearUpdateRanges(); r.idx.addUpdateRange(0, n); r.idx.needsUpdate = true;
+      r.mesh.geometry.setDrawRange(0, n);
+      this.drawnTris += n / 3;
+    }
+  }
+  /** force a re-cull on the next updateView (after the rings are re-posed) */
+  private invalidateView(): void { this.viewKey[0] = NaN; }
 
   /** pose the rings in a hole's game frame (x right of tee->pin, z = -forward, y above the Gold tee) */
   setFrame(f: HoleFrame, z0: number): void {
@@ -148,5 +247,6 @@ export class Mountains {
     this.group.rotation.set(0, Math.atan2(fx, fy), 0);
     this.group.position.set(de * fy - dn * fx, -f.zTee + (this.meta.z0 - z0), -(de * fx + dn * fy));
     this.group.updateMatrixWorld(true);
+    this.invalidateView();
   }
 }

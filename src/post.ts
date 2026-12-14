@@ -47,10 +47,10 @@ export const AO_DENOISE = { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 7, r
  * is re-pointed at whichever one the scene was just drawn into.
  */
 export class ContactAOPass extends GTAOPass {
-  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, w: number, h: number, depth: THREE.DepthTexture, private scaleK: number) {
+  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, w: number, h: number, depth: THREE.DepthTexture, private scaleK: number, samples: number = AO_PARAMS.samples, denoiseSamples: number = AO_DENOISE.samples) {
     super(scene, camera, Math.max(1, Math.round(w * scaleK)), Math.max(1, Math.round(h * scaleK)), { depthTexture: depth });
-    this.updateGtaoMaterial({ ...AO_PARAMS });
-    this.updatePdMaterial({ lumaPhi: AO_DENOISE.lumaPhi, depthPhi: AO_DENOISE.depthPhi, normalPhi: AO_DENOISE.normalPhi, radius: AO_DENOISE.radius, rings: AO_DENOISE.rings, samples: AO_DENOISE.samples });
+    this.updateGtaoMaterial({ ...AO_PARAMS, samples });
+    this.updatePdMaterial({ lumaPhi: AO_DENOISE.lumaPhi, depthPhi: AO_DENOISE.depthPhi, normalPhi: AO_DENOISE.normalPhi, radius: AO_DENOISE.radius, rings: AO_DENOISE.rings, samples: denoiseSamples });
     this.blendIntensity = 0.82;
   }
   override setSize(w: number, h: number): void { super.setSize(Math.max(1, Math.round(w * this.scaleK)), Math.max(1, Math.round(h * this.scaleK))); }
@@ -81,7 +81,7 @@ export class PostFX {
     this.composer = new EffectComposer(renderer, rt);
     this.composer.addPass(new RenderPass(scene, camera));
     if (q.ao && rt.depthTexture) {
-      this.ao = new ContactAOPass(scene, camera, W, H, rt.depthTexture, q.aoScale);
+      this.ao = new ContactAOPass(scene, camera, W, H, rt.depthTexture, q.aoScale, q.aoSamples, q.aoDenoiseSamples);
       this.composer.addPass(this.ao);
     }
     if (q.bloom) {

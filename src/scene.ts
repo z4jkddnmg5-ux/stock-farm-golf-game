@@ -9,13 +9,13 @@ import { buildVegetation, TILE_FILL, vegMaterial, type VegChunk } from "./vegeta
 import { buildTurf, type TurfField } from "./grass-blades";
 import { fairwayField, fairwayTexture, FAIRWAY_GLSL, type FairwayField } from "./fairway";
 import { findBunkerBoxes, inBox, type BunkerBox } from "./bunkers";
-import { renderQuality, type RenderQuality } from "./render-quality";
+import { renderQuality, detectTier, browserEnv, startPixelRatio, type RenderQuality, type Tier } from "./render-quality";
 import { PostFX } from "./post";
 import { buildSkyEnvironment, CUMULUS_GLSL, ENV_INTENSITY } from "./sky-ibl";
 import { Mountains } from "./mountains";
 import { ShotTracer } from "./tracer";
 import { PuttDots } from "./putt-dots";
-import { boulderSpots, buildBoulders, buildHeroPines, buildHeroSage, SAGE_HERO_DIST, heroMaterials, HERO_HOLES, loadHeroLib, teeMarker, updateHeroLod, type HeroChunk, type HeroMaterials } from "./hero-assets";
+import { boulderSpots, buildBoulders, buildHeroPines, buildHeroSage, heroMaterials, HERO_HOLES, loadHeroLib, teeMarker, updateHeroLod, type HeroChunk, type HeroMaterials } from "./hero-assets";
 import { configurePbrTexture, isColorMap, nativeStrength, PBR_FILES, TERRAIN_PBR_ALBEDO, TERRAIN_PBR_DEFINES, TERRAIN_PBR_NORMAL, TERRAIN_PBR_PARS, TERRAIN_PBR_ROUGH, type PbrKey, type TerrainPbrUniforms } from "./pbr";
 
 installAtmosphere(); // low golden-hour sun over your right shoulder; aerial perspective on every fogged material
@@ -124,7 +124,7 @@ export class World {
     const t = this.loader.load(import.meta.env.BASE_URL + path, () => done(), undefined, () => done());
     if (shared) { t.userData.shared = true; this.shared.set(path, { tex: t, done: p }); }
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    t.anisotropy = Math.min(8, this.quality.anisotropy, this.renderer.capabilities.getMaxAnisotropy());
     return t;
   }
   private contact!: THREE.Mesh;
@@ -142,10 +142,14 @@ export class World {
 
   constructor(canvas: HTMLCanvasElement, course: Course) {
     this.course = course;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // no default-framebuffer MSAA: every frame is drawn into PostFX's own MSAA HDR target and only a full-screen quad
+    // reaches the canvas, so canvas antialiasing was pure memory / bandwidth (≈40 MB at 3x on a phone)
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+    const env = browserEnv(this.renderer.getContext());
+    const forced = new URLSearchParams(location.search).get("tier") as Tier | null;
+    this.quality = renderQuality(env.w, env.h, forced && ["desktop", "tablet", "phone", "low"].includes(forced) ? forced : detectTier(env));
+    this.renderer.setPixelRatio(startPixelRatio(this.quality, env.dpr ?? 1));
     this.renderer.shadowMap.enabled = true;
-    this.quality = renderQuality(window.innerWidth, window.innerHeight);
     // razor-sharp grounded sun shadows: PCF (vogel-disk soft edge) on a tight frustum around the golfer + ball
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -170,7 +174,7 @@ export class World {
 
     this.buildSky();
     // real Bitterroot / Sapphire terrain rings (USGS 3DEP + NAIP), built once and re-posed per hole (src/mountains.ts)
-    this.mountains = new Mountains(import.meta.env.BASE_URL, this.quality.mobile, (p) => this.tex(p, true, true));
+    this.mountains = new Mountains(import.meta.env.BASE_URL, this.quality, (p) => this.tex(p, true, true));
     this.scene.add(this.mountains.group);
     this.scene.add(this.hole);
 
@@ -1094,7 +1098,7 @@ export class World {
       const mats = this.heroMats;
       this.heroChunks = buildHeroPines(lib, mats, trees);
       for (const ch of this.heroChunks) for (const im of [...ch.hi, ...ch.lo]) this.hole.add(im);
-      updateHeroLod(this.heroChunks, this.camera.position);
+      updateHeroLod(this.heroChunks, this.camera.position, this.quality.pineLodDist);
       const zero = new THREE.Matrix4().makeScale(0, 0, 0);
       for (const s of cardSlots) { for (const i of s.idx) s.im.setMatrixAt(i, zero); s.im.instanceMatrix.needsUpdate = true; s.im.computeBoundingSphere(); }
       const spots = boulderSpots(c.data.surface, c.classes, c.trees, 16, c.data.hole);
@@ -1322,7 +1326,15 @@ export class World {
   }
 
   // ---------- dynamic bits ----------
+  private size = { w: 1, h: 1 };
+  /** dynamic resolution: change the drawing-buffer pixel ratio (post targets follow) */
+  setPixelRatio(pr: number): void {
+    if (Math.abs(pr - this.renderer.getPixelRatio()) < 1e-3) return;
+    this.renderer.setPixelRatio(pr);
+    this.resize(this.size.w, this.size.h);
+  }
   resize(w: number, h: number): void {
+    this.size.w = w; this.size.h = h;
     this.renderer.setSize(w, h, false);
     this.post.setSize(w, h);
     this.camera.aspect = w / h;
@@ -1730,13 +1742,13 @@ export class World {
       this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); return false;
     });
     this.treeTime.value = this.time;
-    if (this.heroChunks.length) updateHeroLod(this.heroChunks, this.camera.position);
+    if (this.heroChunks.length) updateHeroLod(this.heroChunks, this.camera.position, this.quality.pineLodDist);
     // vegetation distance LOD: far chunks drop out (the NAIP ortho already carries them at that range)
     const cp = this.camera.position;
     for (const ch of this.vegChunks) {
       const d = Math.hypot(ch.cx - cp.x, ch.cz - cp.z);
-      const heroNear = !!ch.hero && d < SAGE_HERO_DIST;
-      ch.mesh.visible = !heroNear && d < ch.maxDist + ch.r;
+      const heroNear = !!ch.hero && d < this.quality.sageHeroDist;
+      ch.mesh.visible = !heroNear && d < ch.maxDist * this.quality.vegDistK + ch.r;
       if (ch.hero) for (const m of ch.hero) m.visible = heroNear;
     }
     this.turf?.update(cp);
@@ -1756,6 +1768,7 @@ export class World {
     // count every pass of a frame together (renderer.info stays meaningful for QA / perf checks)
     this.renderer.info.autoReset = false;
     this.renderer.info.reset();
+    this.mountains.updateView(this.camera);
     this.post.render();
   }
 }

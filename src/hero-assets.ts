@@ -262,9 +262,9 @@ export function buildHeroPines(lib: HeroLib, mats: HeroMaterials, trees: Tree[])
 }
 
 /** per-frame LOD: full hero pines near the camera, LOD1 beyond PINE_LOD_DIST */
-export function updateHeroLod(chunks: HeroChunk[], cam: { x: number; z: number }): void {
+export function updateHeroLod(chunks: HeroChunk[], cam: { x: number; z: number }, dist = PINE_LOD_DIST): void {
   for (const c of chunks) {
-    const near = Math.hypot(c.cx - cam.x, c.cz - cam.z) < PINE_LOD_DIST;
+    const near = Math.hypot(c.cx - cam.x, c.cz - cam.z) < dist;
     for (const m of c.hi) m.visible = near;
     for (const m of c.lo) m.visible = !near;
   }
