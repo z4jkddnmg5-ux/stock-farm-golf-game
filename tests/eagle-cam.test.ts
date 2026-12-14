@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { Course, SharedTerrain, type HoleData, type SharedData } from "../src/course";
 import { EaglePair, eagleSite } from "../src/eagles";
-import { ECAM, EagleCamLog, EagleCamRun, eagleCamPose, project, pickEagleCamClock, type CamPose } from "../src/eagle-cam";
+import { ECAM, EagleCamLog, EagleCamRun, eagleCamPose, project, pickEagleCamClock, treeInView, type CamPose } from "../src/eagle-cam";
 
 const load = <T>(p: string) => JSON.parse(readFileSync(new URL("../public/" + p, import.meta.url), "utf8")) as T;
 const manifest = load<{ holes: { data: string }[]; shared: string }>("course-manifest.json");
@@ -84,16 +84,16 @@ describe("eagle cam pose on the real hole 8 flight", () => {
     }
   });
   for (const portrait of [false, true]) it((portrait ? "portrait" : "landscape") + ": the chosen cut-in keeps the cottonwood behind the birds or out of shot, never a foreground blob", () => {
-    const c = pickEagleCamClock(pair, site.tree, site.center, gr, portrait), top = { x: site.tree.x, y: site.tree.y0 + site.tree.h * 0.75, z: site.tree.z };
+    const c = pickEagleCamClock(pair, site.tree, site.center, gr, portrait);
     let bad = 0, inShot = 0;
     for (let t = 0; t <= ECAM.track; t += 0.25) {
       expect(pair.soaring(c + t)).toBe(true);
       const A = pair.state(0, c + t).pos, B = pair.state(1, c + t).pos, p = eagleCamPose(A, B, pair.yaw(c + t), site.center, gr, t, portrait);
-      const s = project(p, top, portrait ? 62 : 50, portrait ? 0.46 : 16 / 9);
-      if (s && Math.abs(s.x) < 1.05 && s.y > -1.15 && s.y < 1.05) { inShot++; if (s.d < 25 || s.y < -0.35) bad++; }
+      const v = treeInView(p, site.tree, portrait ? 62 : 50, portrait ? 0.46 : 16 / 9);
+      if (v !== "out") inShot++; if (v === "fg") bad++;
       for (const q of [A, B]) { const w = project(p, q, portrait ? 62 : 50, portrait ? 0.46 : 16 / 9); if (q === (portrait ? A : B)) { expect(w).not.toBeNull(); expect(Math.abs(w!.x)).toBeLessThan(0.9); } }
     }
-    expect(bad).toBeLessThanOrEqual(1);
+    expect(bad).toBe(0);
     console.log((portrait ? "portrait" : "landscape") + " cut-in", c.toFixed(2), "tree in shot", inShot, "frames");
   });
   

@@ -43,11 +43,11 @@ export function eagleCamPose(lead: EV3, trail: EV3, yaw: number, center: { x: nu
   if (!portrait) {
     const back = ECAM.back - t * 0.12, side = ECAM.side + t * 0.08;
     pos = { x: trail.x - fx * back + ix * side, y: trail.y + 0.55, z: trail.z - fz * back + iz * side };
-    look = { x: trail.x + fx * 6, y: trail.y - 0.1, z: trail.z + fz * 6 };
+    look = { x: trail.x + fx * 3.6, y: trail.y - 0.1, z: trail.z + fz * 3.6 }; // the near bird a little left / right of centre, wingtips in frame
   } else {
-    const ahead = 5.4 - t * 0.12, side = 2.0; // ahead of the lead, a little to the inside, looking back down their line
-    pos = { x: lead.x + fx * ahead + ix * side, y: lead.y + 0.5, z: lead.z + fz * ahead + iz * side };
-    look = { x: lead.x + (trail.x - lead.x) * 0.06, y: lead.y - 0.1 + (trail.y - lead.y) * 0.06, z: lead.z + (trail.z - lead.z) * 0.06 };
+    const ahead = 4.6 - t * 0.1, side = -1.9; // ahead of the lead, a little to the outside (its partner flies the inner line, so it shows beside it, not hidden behind it) and above (the spread wings read from on top), looking back down their line
+    pos = { x: lead.x + fx * ahead + ix * side, y: lead.y + 1.5, z: lead.z + fz * ahead + iz * side };
+    look = { x: lead.x + (trail.x - lead.x) * 0.09, y: lead.y - 0.3 + (trail.y - lead.y) * 0.09, z: lead.z + (trail.z - lead.z) * 0.09 };
   }
   pos.y = Math.max(pos.y, ground(pos.x, pos.z) + ECAM.minAgl);
   return { pos, look };
@@ -64,6 +64,19 @@ export function project(p: CamPose, q: EV3, fovDeg: number, aspect: number): { x
   return { x: (vx * rx + vz * rz) / (zc * tv * aspect), y: (vx * ux + vy * uy + vz * uz) / (zc * tv), d: Math.hypot(vx, vy, vz) };
 }
 
+/** how the cottonwood sits in a view: "fg" (any part of its crown close or in the lower frame: a foreground blob), "bg" (behind the birds), "out" */
+export function treeInView(p: CamPose, tree: { x: number; y0: number; h: number; z: number; r?: number }, fov: number, aspect: number): "fg" | "bg" | "out" {
+  const dx = tree.x - p.pos.x, dz = tree.z - p.pos.z, dl = Math.hypot(dx, dz) || 1, sx = -dz / dl, sz = dx / dl, R = tree.r ?? tree.h * 0.3;
+  let seen = false;
+  for (const hf of [0.4, 0.7, 1]) for (const k of [-1, 0, 1]) {
+    const s = project(p, { x: tree.x + sx * R * k, y: tree.y0 + tree.h * hf, z: tree.z + sz * R * k }, fov, aspect);
+    if (!s || Math.abs(s.x) > 1.1 || s.y < -1.1 || s.y > 1.1) continue;
+    if (s.d < 30 || s.y < -0.3) return "fg";
+    seen = true;
+  }
+  return seen ? "bg" : "out";
+}
+
 export interface ECamPair { centroid(c: number): EV3; yaw(c: number): number; state(i: 0 | 1, c: number): { pos: EV3; mode: string }; soaring(c: number): boolean; birds: readonly { tSoar: number; tLand: number }[] }
 /**
  * The eagle clock to cut in at: over the soar laps, the 4.6 s shot whose frames keep both birds in shot and the cottonwood either behind the birds
@@ -71,7 +84,6 @@ export interface ECamPair { centroid(c: number): EV3; yaw(c: number): number; st
  */
 export function pickEagleCamClock(pair: ECamPair, tree: { x: number; y0: number; h: number; z: number }, center: { x: number; z: number }, ground: (x: number, z: number) => number, portrait = false): number {
   const fov = portrait ? 62 : 50, aspect = portrait ? 0.46 : 16 / 9, b = pair.birds[0]!;
-  const top = { x: tree.x, y: tree.y0 + tree.h * 0.75, z: tree.z };
   let best = b.tSoar + 3, bs = -Infinity;
   for (let c = b.tSoar + 3; c < b.tLand - ECAM.track - 4; c += 0.25) {
     let sc = 0;
@@ -79,11 +91,8 @@ export function pickEagleCamClock(pair: ECamPair, tree: { x: number; y0: number;
       if (!pair.soaring(c + t)) { sc -= 50; continue; }
       const A = pair.state(0, c + t).pos, B = pair.state(1, c + t).pos, p = eagleCamPose(A, B, pair.yaw(c + t), center, ground, t, portrait);
       for (const q of [A, B]) { const s = project(p, q, fov, aspect); if (!s || Math.abs(s.x) > 0.85 || Math.abs(s.y) > 0.85) sc -= q === (portrait ? A : B) ? 6 : 2; }
-      const tr = project(p, top, fov, aspect);
-      if (tr && Math.abs(tr.x) < 1.05 && tr.y < 1.05 && tr.y > -1.15) {
-        if (tr.d < 25 || tr.y < -0.35) sc -= 4; // close, or low in the frame: a foreground blob
-        else sc += 1; // behind the birds
-      }
+      const tv = treeInView(p, tree, fov, aspect);
+      sc += tv === "fg" ? -8 : tv === "bg" ? 1 : 0;
     }
     if (sc > bs) { bs = sc; best = c; }
   }
