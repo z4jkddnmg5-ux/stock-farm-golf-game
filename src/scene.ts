@@ -1256,7 +1256,7 @@ export class World {
       transparent: true, depthWrite: false, fog: false,
       uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 }, uScale: { value: 1 }, uLineA: this.puttA, uLineB: this.puttB },
       vertexShader: [
-        "attribute vec3 aSlope; uniform float uTime; uniform float uScale; uniform vec2 uLineA; uniform vec2 uLineB; varying vec3 vCol; varying float vA; varying float vFocus;",
+        "attribute vec3 aSlope; uniform float uTime; uniform float uScale; uniform vec2 uLineA; uniform vec2 uLineB; varying vec3 vCol; varying float vA; varying float vFocus; varying float vVis;",
         "vec3 ramp(float p){",
         " if(p<1.0) return mix(vec3(0.35,0.6,1.0), vec3(0.3,0.95,1.0), p);",
         " if(p<2.5) return mix(vec3(0.3,0.95,1.0), vec3(0.55,1.0,0.45), (p-1.0)/1.5);",
@@ -1270,18 +1270,19 @@ export class World {
         // brighter along the actual putt line (ball -> cup), calmer elsewhere
         " vec2 ab = uLineB - uLineA; float tl = clamp(dot(position.xz - uLineA, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);",
         " float dl = length(position.xz - uLineA - ab * tl);",
-        " vFocus = mix(0.16, 0.8, 1.0 - smoothstep(1.4, 3.6, dl));",
+        " vFocus = mix(0.05, 0.5, 1.0 - smoothstep(1.4, 3.6, dl));",
+        " vVis = 1.0 - smoothstep(4.5, 11.0, length(position.xz - uLineA));",
         " vec3 p = position; p.xz += d * ph * 0.42 * clamp(pct/2.0, 0.15, 1.0);",
         " vCol = ramp(pct); vA = sin(ph*3.14159);",
         " vec4 mv = modelViewMatrix * vec4(p,1.0);",
-        " gl_PointSize = clamp(uScale * 6.0 / -mv.z, 2.0, 7.0) * mix(0.8, 1.1, vFocus);",
+        " gl_PointSize = clamp(uScale * 4.0 / -mv.z, 1.5, 4.5) * mix(0.8, 1.1, vFocus * 1.6);",
         " gl_Position = projectionMatrix * mv;",
         "}",
       ].join("\n"),
       fragmentShader: [
-        "uniform float uAlpha; varying vec3 vCol; varying float vA; varying float vFocus;",
+        "uniform float uAlpha; varying vec3 vCol; varying float vA; varying float vFocus; varying float vVis;",
         "void main(){ vec2 c = gl_PointCoord-0.5; float r = length(c); if(r>0.5) discard;",
-        " float core = smoothstep(0.5,0.32,r); float a = core * (0.35+0.65*vA) * uAlpha * vFocus;",
+        " float core = smoothstep(0.5,0.32,r); float a = core * (0.35+0.65*vA) * uAlpha * vFocus * vVis;",
         " vec3 bc = mix(vec3(0.05,0.08,0.05), vCol*1.3, smoothstep(0.5,0.38,r));",  // thin dark outline keeps beads legible on bright turf
         " gl_FragColor = vec4(bc, a); }",
       ].join("\n"),
@@ -1305,7 +1306,21 @@ export class World {
     const lg = new THREE.BufferGeometry();
     lg.setAttribute("position", new THREE.Float32BufferAttribute(lp, 3));
     lg.setAttribute("color", new THREE.Float32BufferAttribute(lc, 3));
-    const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+    // faint draped grid (PGA 2K style): thin, low opacity, strongest on the putt line and fading out ~5-11 m from the ball
+    const lineMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, fog: false,
+      uniforms: { uAlpha: { value: 0 }, uLineA: this.puttA, uLineB: this.puttB },
+      vertexShader: [
+        "attribute vec3 color; uniform vec2 uLineA; uniform vec2 uLineB; uniform float uAlpha; varying vec3 vC; varying float vAl;",
+        "void main(){",
+        " vec2 ab = uLineB - uLineA; float tl = clamp(dot(position.xz - uLineA, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);",
+        " float dl = length(position.xz - uLineA - ab * tl);",
+        " vAl = uAlpha * (0.035 + 0.1 * (1.0 - smoothstep(1.4, 4.0, dl))) * (1.0 - smoothstep(4.5, 11.0, length(position.xz - uLineA)));",
+        " vC = color; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      ].join("\n"),
+      fragmentShader: "varying vec3 vC; varying float vAl; void main(){ gl_FragColor = vec4(vC, vAl); }",
+    });
+    const lines = new THREE.LineSegments(lg, lineMat);
     lines.renderOrder = 3;
     this.hole.add(lines, beads);
     return { beads, lines, mat };
@@ -1726,7 +1741,7 @@ export class World {
     this.greenGridVisible += (this.greenGridTarget - this.greenGridVisible) * (1 - Math.exp(-dt * 4));
     this.beadMat.uniforms.uTime!.value = this.time;
     this.beadMat.uniforms.uAlpha!.value = this.greenGridVisible;
-    (this.gridLines.material as THREE.LineBasicMaterial).opacity = this.greenGridVisible * 0.16;
+    (this.gridLines.material as THREE.ShaderMaterial).uniforms.uAlpha!.value = this.greenGridVisible;
     this.beads.visible = this.gridLines.visible = this.greenGridVisible > 0.01;
     (this.targetRing.material as THREE.MeshBasicMaterial).opacity = 0.6 + Math.sin(this.time * 5) * 0.25;
     if (this.aimPts.length) this.drawAimArc();
