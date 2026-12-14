@@ -943,13 +943,18 @@ function pickFlightCam(r: ShotResult, o: V3): FlightCam {
 /** Putt after it drops into the cup / stops: behind the ball on the ball-to-pin line (straight on). */
 function puttRollCam(p: V3): void {
   const f = pinLineCam(p, 4.6, 1.9);
-  world.setCamera(f.pos, f.look, false, 2.5);
+  world.setCamera(f.pos, lookAhead(frameDir(f)), false, 2.5);
 }
 /** After the shot: the rest view is behind the ball on the ball-to-pin line, facing the pin. */
 function restCam(at: V3 = ball): void {
   const f = pinLineCam(at, clubId === "P" ? 4.6 : 15, clubId === "P" ? 1.9 : 6.5);
-  world.setCamera(f.pos, f.look, false, 2.5);
+  world.setCamera(f.pos, lookAhead(frameDir(f)), false, 2.5);
 }
+
+/** Look target for a view direction: always 60 m ahead of where the camera is right now, so the look-at point never ends up behind the
+ *  lens while the camera position eases (which flipped the view ~180 deg when the landing camera moved past its old look point). */
+function lookAhead(dir: THREE.Vector3): THREE.Vector3 { return world.camera.position.clone().addScaledVector(dir.clone().normalize(), 60); }
+function frameDir(f: { pos: THREE.Vector3; look: THREE.Vector3 }): THREE.Vector3 { return f.look.clone().sub(f.pos); }
 
 function flightTick(dt: number): void {
   const r = shot!;
@@ -990,13 +995,12 @@ function flightTick(dt: number): void {
     if (landedAt < 0) {
       const cp = flightCamAt(p, o, flightCam);
       const fwd = straightOnDir(cp, p, aimDir(yaw));
-      const look = cp.clone().addScaledVector(fwd, 60);
-      world.setCamera(cp, look, false, 8);
+      world.setCamera(cp, lookAhead(fwd), false, 8);
       const use = frameUse(cp, p, fwd, halfH, halfV);
       chaseExtra = use > 0.8 ? Math.min(70, chaseExtra + (use - 0.8) * 40 * dt) : Math.max(0, chaseExtra - 6 * dt);
     } else {
       const f = pinLineCam(p, 15, 6.5);
-      world.setCamera(f.pos, f.look, false, 3);
+      world.setCamera(f.pos, lookAhead(frameDir(f)), false, 3);
       const use = frameUse(f.pos, p, f.look.clone().sub(f.pos), halfH, halfV);
       chaseExtra = use > 0.8 ? Math.min(70, chaseExtra + (use - 0.8) * 40 * dt) : chaseExtra;
     }
