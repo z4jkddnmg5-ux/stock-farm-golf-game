@@ -378,23 +378,39 @@ export class World {
     const pondCells: { u: number; v: number; e: number }[] = [];
     const mirrorOn = !!pond && this.quality.tier !== "phone" && this.quality.tier !== "low";
     const calm: number[] = [];
+    const pondSet = new Set<number>();
     for (let j = 0; j < s.nv; j++) for (let i = 0; i < s.nu; i++) {
       if (c.classes[j * s.nu + i] !== wi) continue;
       const u = s.u0 + i * s.step, v = s.v0 + j * s.step, e = s.step;
-      if (inPond(u, v)) {
-        if (mirrorOn) { pondCells.push({ u, v, e }); continue; }
-        const h = (x: number, vv: number) => c.heightAt(x, -vv) + 0.07;
-        calm.push(u, h(u, v), -v, u + e, h(u + e, v), -v, u, h(u, v + e), -(v + e), u + e, h(u + e, v), -v, u + e, h(u + e, v + e), -(v + e), u, h(u, v + e), -(v + e));
-        continue;
-      }
+      if (inPond(u, v)) { pondSet.add(j * s.nu + i); continue; }
       const h = (x: number, vv: number) => c.heightAt(x, -vv) + 0.07;
       const a = [u, h(u, v), -v], b = [u + e, h(u + e, v), -v], cc = [u, h(u, v + e), -(v + e)], d = [u + e, h(u + e, v + e), -(v + e)];
       pos.push(...a, ...b, ...cc, ...b, ...d, ...cc);
     }
+    // the pond: one flat sheet at the water level over the traced cells and a few metres of their banks; the bank terrain rising through it
+    // draws the shoreline (a smooth contour of the 2 m terrain, never the 1 m class cells' stair steps)
+    const level = c.heightAt(-4, -356) + 0.07;
+    if (pondSet.size) {
+      const D = 4, sheet = new Set<number>();
+      for (const k of pondSet) {
+        const i0 = k % s.nu, j0 = (k - i0) / s.nu;
+        for (let dj = -D; dj <= D; dj++) for (let di = -D; di <= D; di++) {
+          const i = i0 + di, j = j0 + dj; if (i < 0 || j < 0 || i >= s.nu || j >= s.nv || di * di + dj * dj > D * D) continue;
+          const kk = j * s.nu + i; if (sheet.has(kk)) continue;
+          const u = s.u0 + i * s.step, v = s.v0 + j * s.step, e = s.step;
+          const lo = Math.min(c.heightAt(u, -v), c.heightAt(u + e, -v), c.heightAt(u, -(v + e)), c.heightAt(u + e, -(v + e)));
+          if (pondSet.has(kk) || lo < level) sheet.add(kk); // only where the bank is still at / under the water line (no water over dry ground)
+        }
+      }
+      for (const k of sheet) {
+        const i = k % s.nu, j = (k - i) / s.nu, u = s.u0 + i * s.step, v = s.v0 + j * s.step, e = s.step;
+        if (mirrorOn) pondCells.push({ u, v, e });
+        else calm.push(u, level, -v, u + e, level, -v, u, level, -(v + e), u + e, level, -v, u + e, level, -(v + e), u, level, -(v + e));
+      }
+    }
     if (!this.waterNormal) this.waterNormal = this.rippleTexture();
     this.mirror = null;
     if (pondCells.length) {
-      const level = c.heightAt(-4, -356) + 0.07;
       const hi = this.quality.tier === "desktop";
       this.mirror = pondMirror(pondCells, level, this.waterNormal, hi ? [1024, 576] : [640, 360]);
       this.hole.add(this.mirror);
@@ -832,6 +848,21 @@ export class World {
       const k = j * s.nu + i; if (data[k * 4 + 3] === 0 && c.classes[k] !== 1) continue;
       const u = s.u0 + (i + 0.5) * s.step, v = s.v0 + (j + 0.5) * s.step;
       if (c.onGreenRing(u, -v)) data[k * 4 + 3] = 255;
+    }
+    // hole 8 pond banks: soften the 1 m class cells (the rough ring / native edge) so the shore reads as a smooth curve, not stair steps
+    if (c.data.hole === 8) {
+      const i0 = Math.max(1, Math.floor((-80 - s.u0) / s.step)), i1 = Math.min(s.nu - 2, Math.ceil((90 - s.u0) / s.step));
+      const j0 = Math.max(1, Math.floor((280 - s.v0) / s.step)), j1 = Math.min(s.nv - 2, Math.ceil((455 - s.v0) / s.step));
+      for (let pass = 0; pass < 3; pass++) {
+        const src = data.slice();
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const k = j * s.nu + i; if (data[k * 4 + 3]! > 0 || data[k * 4 + 1]! > 0) continue; // never the green / bunkers
+          for (const ch of [2]) { // native / fescue weight only: the mown edges stay crisp
+            let sum = 0; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) sum += src[((j + dj) * s.nu + i + di) * 4 + ch]!;
+            data[k * 4 + ch] = Math.round(sum / 9);
+          }
+        }
+      }
     }
     const t = new THREE.DataTexture(data, s.nu, s.nv, THREE.RGBAFormat);
     t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
