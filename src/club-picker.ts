@@ -163,11 +163,11 @@ export class ClubPicker {
   private render(): void {
     const bag = this.host.bag(), cur = this.host.current(), rec = this.host.recommended();
     const c = this.host.context();
-    this.sub.textContent = rec ? "Pick any club from the bag" : c.gameMode === "range" ? "Driving range" : "";
+    this.sub.textContent = "Full-swing carry for each club";
     this.list.innerHTML = bag.map((b, i) => {
       const key = i < 9 ? String(i + 1) : i === 9 ? "0" : "";
       const cls = "cp-club" + (b.id === cur ? " cur" : "") + (b.id === rec ? " rec" : "");
-      const dist = b.id === "P" ? "On the green" : b.carryYd + " yds";
+      const dist = b.id === "P" ? "Putt" : b.carryYd + " yds<small>carry</small>";
       return "<button type='button' class='" + cls + "' data-club='" + b.id + "' aria-pressed='" + (b.id === cur) + "'>"
         + "<span class='cp-key'>" + key + "</span><span class='cp-name'>" + b.name + "</span><span class='cp-yd'>" + dist + "</span>"
         + (b.id === rec ? "<span class='cp-tag'>Suggested</span>" : "") + "</button>";
