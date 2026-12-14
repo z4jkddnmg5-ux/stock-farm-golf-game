@@ -18,6 +18,8 @@ for (const h of holes) for (let attempt = 0; attempt < 2; attempt++) { const b =
   await page.waitForFunction(() => window.__golf && window.__golf.world && window.__golf.course && window.__golf.mode === "aim", null, { timeout: 240000 });
   // mountains + hero pines stream in behind the loading card (world.ready covers them): never shoot the pre-reveal haze silhouette
   await page.evaluate(() => Promise.race([window.__golf.world.ready, new Promise((r) => setTimeout(r, 180000))]));
+  // the 1.4 s reveal fade advances by the (clamped) frame dt: at swiftshader frame rates it takes ~30 s, so finish it here
+  await page.evaluate(() => { const m = window.__golf.world.mountains; if (m && m.fade) m.fade.value = 1; });
   await page.waitForTimeout(2500);
   await page.evaluate(() => { for (const id of ["hud", "controls", "side"]) { const e = document.getElementById(id); if (e) e.style.display = "none"; } document.querySelectorAll(".toast,.banner,.card,.overlay,.modal,.panel,header,nav").forEach((e) => { e.style.display = "none"; }); });
   const P = paths[h];
