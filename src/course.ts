@@ -2,6 +2,8 @@
 // World frame (three.js): x = metres right of the Gold tee -> pin line, y = metres above the Gold tee,
 // z = -(metres from the Gold tee toward the pin). So the hole plays toward -Z.
 
+import { markDeciduous } from "./eagles";
+
 export type Surface = "native" | "rough" | "fairway" | "tee" | "green" | "fringe" | "bunker" | "fescue" | "cart" | "water";
 export const SURFACES: Surface[] = ["native", "rough", "fairway", "tee", "green", "fringe", "bunker", "fescue", "cart", "water"];
 
@@ -116,6 +118,7 @@ export class Course {
     }
     this.pin = { x: d.pin.u, y: 0, z: -d.pin.v };
     this.pin.y = this.heightAt(this.pin.x, this.pin.z);
+    markDeciduous(this); // hole 8: the golden cottonwood clump on the pond's far bank (taller, rounder crowns for physics too)
   }
   private key(x: number, z: number) { return Math.floor(x / this.HC) * 100003 + Math.floor(z / this.HC); }
 
