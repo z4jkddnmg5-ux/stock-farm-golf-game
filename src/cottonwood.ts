@@ -12,7 +12,7 @@ function leafTexture(): THREE.CanvasTexture {
   const x = cv.getContext("2d")!, r = rng(42);
   x.strokeStyle = "rgba(70,52,34,0.9)"; x.lineWidth = 2;
   for (let i = 0; i < 5; i++) { x.beginPath(); x.moveTo(128, 128); x.quadraticCurveTo(128 + (r() - 0.5) * 120, 128 + (r() - 0.5) * 120, 128 + (r() - 0.5) * 220, 128 + (r() - 0.5) * 220); x.stroke(); }
-  for (let i = 0; i < 52; i++) {
+  for (let i = 0; i < 64; i++) {
     const a = r() * Math.PI * 2, d = (0.25 + 0.75 * Math.sqrt(r())) * 104, px = 128 + Math.cos(a) * d, py = 128 + Math.sin(a) * d, s = 9 + r() * 9, rot = r() * Math.PI * 2;
     const k = 0.78 + r() * 0.3, hue = r();
     const base = hue < 0.6 ? [255, 246, 222] : hue < 0.85 ? [255, 238, 196] : [236, 214, 170]; // near-white: the per-clump instance colour paints the gold
@@ -71,9 +71,13 @@ function skeleton(big: boolean, seed: number, h: number): { br: Br[]; clumps: { 
   return { br, clumps };
 }
 
+/** m from an eagle's perch point (its body) down to the wood under its feet */
+export const PERCH_DROP = 0.32;
+
 export interface DecidBuild { group: THREE.Group; leaves: THREE.InstancedMesh; cards: number; dispose(): void }
 
-export function buildDeciduous(trees: DecidTree[], leafK = 1): DecidBuild | null {
+/** perches: the eagles' perch spots (src/eagles.ts) — the cottonwood grows a bare snag limb up to each so they sit on wood, not air */
+export function buildDeciduous(trees: DecidTree[], leafK = 1, perches: { x: number; y: number; z: number }[] = []): DecidBuild | null {
   if (!trees.length) return null;
   const group = new THREE.Group(); group.name = "deciduous";
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [];
@@ -86,6 +90,16 @@ export function buildDeciduous(trees: DecidTree[], leafK = 1): DecidBuild | null
     const sy = (t.h * 0.9) / maxY, sxz = Math.min(sy, (t.r * 1.15) / maxR), rad = 1; void r;
     const W = (v: THREE.Vector3) => new THREE.Vector3(t.x + v.x * sxz, t.y0 - 0.2 + v.y * sy, t.z + v.z * sxz);
     const SEG = 7;
+    if (t.big) for (const pp of perches) {
+      // bare snag: from the nearest limb point below the perch up to just under the bird's feet, plus a short cross branch to stand on
+      const foot = new THREE.Vector3(pp.x, pp.y - PERCH_DROP, pp.z); let best: THREE.Vector3 | null = null, bd = Infinity, brad = 0.06;
+      for (const b of sk.br) { const p = W(b.b); if (p.y > foot.y - 0.8) continue; const d = p.distanceTo(foot); if (d < bd) { bd = d; best = p; brad = b.rb; } }
+      if (!best) continue;
+      const inv = (v: THREE.Vector3) => new THREE.Vector3((v.x - t.x) / sxz, (v.y - t.y0 + 0.2) / sy, (v.z - t.z) / sxz); // back to skeleton space (W is applied below)
+      sk.br.push({ a: inv(best), b: inv(foot), ra: Math.max(0.05, brad), rb: 0.045 });
+      const ax = new THREE.Vector3(Math.cos(pp.x * 3.1), 0, Math.sin(pp.x * 3.1)).multiplyScalar(0.55);
+      sk.br.push({ a: inv(foot.clone().sub(ax)), b: inv(foot.clone().add(ax).setY(foot.y + 0.12)), ra: 0.04, rb: 0.03 });
+    }
     for (const b of sk.br) {
       const a = W(b.a), c = W(b.b), axis = c.clone().sub(a); const L = axis.length(); axis.normalize();
       const side = Math.abs(axis.y) < 0.95 ? new THREE.Vector3(0, 1, 0).cross(axis).normalize() : new THREE.Vector3(1, 0, 0);
@@ -102,7 +116,7 @@ export function buildDeciduous(trees: DecidTree[], leafK = 1): DecidBuild | null
     }
     // leaf clumps: 25-40 separate masses on the cottonwood (8-14 on the small ones), spread out by farthest-point picking so real sky shows
     // between them and the grey limbs read through; the top third thins out and goes partly bare (where the eagles perch)
-    const cand = sk.clumps.map((cl) => ({ w: W(cl.p), s: cl.s * sxz * 0.95 })).filter((c) => (c.w.y - t.y0) / t.h >= 0.3);
+    const cand = sk.clumps.map((cl) => ({ w: W(cl.p), s: cl.s * 1.1 })).filter((c) => (c.w.y - t.y0) / t.h >= 0.3);
     const want = t.big ? 34 : 8 + Math.floor(r() * 6), pick: { w: THREE.Vector3; s: number }[] = [];
     if (cand.length) pick.push(cand.splice(Math.floor(r() * cand.length), 1)[0]!);
     while (pick.length < want && cand.length) {
@@ -117,14 +131,14 @@ export function buildDeciduous(trees: DecidTree[], leafK = 1): DecidBuild | null
       const hf = (cl.w.y - t.y0) / t.h, s0 = Math.min(cl.s, t.big ? 2.1 : 1.4) * (hf > 0.78 ? 0.75 : 1);
       let u = r(), pi = 0; while (pi < PW.length - 1 && u > PW[pi]!) { u -= PW[pi]!; pi++; }
       const cc = PAL[pi]!.clone();
-      const n = Math.max(4, Math.round((t.big ? 13 : 9) * leafK * (0.7 + r() * 0.6)));
+      const n = Math.max(5, Math.round((t.big ? 22 : 11) * leafK * (0.7 + r() * 0.6)));
       for (let k = 0; k < n; k++) {
-        const s = s0 * (0.65 + r() * 0.45) / Math.sqrt(Math.max(0.55, leafK));
+        const s = s0 * (0.8 + r() * 0.5) / Math.sqrt(Math.max(0.55, leafK));
         const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * s0 * 0.85;
         tmp.set(cl.w.x + Math.cos(a) * rr, cl.w.y + (r() - 0.4) * s0 * 0.55, cl.w.z + Math.sin(a) * rr); // a flattish mass, like a real cottonwood spray
         q.setFromEuler(new THREE.Euler(r() * Math.PI, r() * Math.PI * 2, r() * Math.PI));
         leafM.push(new THREE.Matrix4().compose(tmp.clone(), q.clone(), new THREE.Vector3(s, s, s)));
-        const g = (0.9 + r() * 0.16) * (0.86 + 0.14 * hf); // inner / lower leaves a touch darker
+        const g = (1.08 + r() * 0.2) * (0.88 + 0.12 * hf); // inner / lower leaves a touch darker
         leafC.push(cc.clone().multiplyScalar(g));
       }
     }
@@ -133,7 +147,7 @@ export function buildDeciduous(trees: DecidTree[], leafK = 1): DecidBuild | null
   bg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); bg.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); bg.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); bg.setIndex(idx);
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), color: "#cfc9c0", roughness: 0.95, metalness: 0 });
   const bark = new THREE.Mesh(bg, barkMat); bark.castShadow = true; bark.receiveShadow = true; group.add(bark);
-  const leafMat = new THREE.MeshLambertMaterial({ map: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, emissive: new THREE.Color("#3e2a08") });
+  const leafMat = new THREE.MeshLambertMaterial({ map: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, emissive: new THREE.Color("#5e4410") });
   const quad = new THREE.PlaneGeometry(1, 1);
   const leaves = new THREE.InstancedMesh(quad, leafMat, leafM.length);
   leafM.forEach((m, i) => { leaves.setMatrixAt(i, m); leaves.setColorAt(i, leafC[i]!); });

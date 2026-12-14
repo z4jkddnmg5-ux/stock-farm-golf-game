@@ -434,9 +434,9 @@ export class World {
     const decid = markDeciduous(c);
     if (!decid.length) return;
     const lowTier = this.quality.tier === "phone" || this.quality.tier === "low";
-    const d = buildDeciduous(decid, lowTier ? 0.55 : 1);
-    if (d) this.hole.add(d.group);
     const site = eagleSite(c);
+    const d = buildDeciduous(decid, lowTier ? 0.55 : 1, site ? site.perch : []);
+    if (d) this.hole.add(d.group);
     if (!site) return;
     const pair = new EaglePair(site);
     pair.clock = 8; // perched when the hole opens; first take-off ~18 s later
