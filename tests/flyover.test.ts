@@ -76,9 +76,10 @@ describe("flyover path (real hole data)", () => {
       const cos = (fx * ex + fy * ey + fz * ez) / (Math.hypot(fx, fy, fz) * Math.hypot(ex, ey, ez));
       if (Math.acos(cos) < (25 * Math.PI) / 180) inFrame++; // inside the 50 deg (16:9) frame, well clear of its edges
       closest = Math.min(closest, Math.hypot(ex, ey, ez));
+      if (Math.abs(t - b.tC) < 0.8) expect(Math.atan2(fy, Math.hypot(fx, fz))).toBeLessThan(0.12); // around the pass the lens is level or looking down on them, never up into empty sky
     }
     expect(inFrame).toBeGreaterThanOrEqual(20); // the pair stays near the middle of the frame through the beat
-    expect(closest).toBeLessThan(22); expect(closest).toBeGreaterThan(8); // close enough to read the birds, never through them
+    expect(closest).toBeLessThan(22); expect(closest).toBeGreaterThan(6); // close enough to read the birds; they pass under the lens, never through it
     console.log("beat", teeId, "tC", b.tC.toFixed(2), "closest", closest.toFixed(1), "total", p.total.toFixed(2));
   });
   it("builds fast enough to start with no frame hitch (all holes and tees, worst case)", () => {

@@ -56,7 +56,9 @@ export const FLY = {
   beatExtra: 2.0, // s the eagle beat adds to the fly-in
   beatDist: 40, // m: the line swings toward the eagles' tree until it passes about this far from it
   beatShift: 28, // m: most it leaves the traced line for the beat
-  beatNear: 20, // m: where the pair should be from the lens at the slowest moment of the pass
+  beatAbove: 4,
+  beatMaxDown: 22, // deg: steepest look-down during the pass (beatAbove: m the lens rises to above the pair)
+  beatNear: 16, // m: where the pair should be from the lens at the slowest moment of the pass
 } as const;
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -308,10 +310,11 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
       let best = c0, bs = -Infinity;
       for (let dc = -14; dc <= 14; dc += 0.25) {
         let sc = 0;
-        for (let t = tC - 1.4; t <= tC + 1.4; t += 0.1) {
-          const p = base(t).pos, e = c.beat.track(c0 + dc + t), ex = e.x - p.x, ey = e.y - p.y, ez = e.z - p.z, d = Math.hypot(ex, ey, ez);
+        for (let t = tC - 1.6; t <= tC + 1.6; t += 0.1) {
+          const p = base(t).pos, e = c.beat.track(c0 + dc + t), ex = e.x - p.x, ey = e.y - Math.max(p.y, e.y + FLY.beatAbove), ez = e.z - p.z, d = Math.hypot(ex, ey, ez); // from the lifted lens
           const tpx = pin.x - p.x, tpz = pin.z - p.z, fwd = (ex * tpx + ez * tpz) / ((Math.hypot(ex, ez) || 1) * (Math.hypot(tpx, tpz) || 1));
           if (d > 11 && d < 26 && fwd > 0.35) sc += 1 - Math.abs(d - FLY.beatNear) / 30;
+          if (d < 10) sc -= 3; // never brush past the lens
         }
         if (sc > bs + 1e-9) { bs = sc; best = c0 + dc; }
       }
@@ -323,18 +326,24 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
       const w = smooth01(beat.tC - beat.dur / 2 - 0.9, beat.tC - beat.dur / 2 + 0.5, t) * (1 - smooth01(beat.tC + beat.dur / 2 - 0.5, beat.tC + beat.dur / 2 + 0.9, t)) * (1 - smooth01(flyDur - 1.5, flyDur - 0.45, t)); // back on the pin before the camera comes to rest
       if (w <= 0) return p;
       const e = c.beat.track(beat.clock0 + t);
-      // aim a touch below the birds so the pond and the tree sit under them in the frame
+      // rise above the pair for the pass (they soar well over the fly-in line): the lens looks down on their backs and spread wings with the course,
+      // the pond and the Bitterroots behind instead of up into empty sky; eases back down with the same weight
+      const lift = Math.min(1, w * 1.8) * Math.max(0, e.y + FLY.beatAbove - p.pos.y);
+      const pos = { x: p.pos.x, y: p.pos.y + lift, z: p.pos.z };
+      // the look (from the lifted lens) blends onto the birds, aimed a touch below them so the pond and the tree sit under them in the frame;
       // never swing round past side-on: the look keeps a forward share toward the pin
-      const tpx = pin.x - p.pos.x, tpz = pin.z - p.pos.z, tpl = Math.hypot(tpx, tpz) || 1;
+      const tpx = pin.x - pos.x, tpz = pin.z - pos.z, tpl = Math.hypot(tpx, tpz) || 1;
+      const by = p.look.y + lift; // the base look raised with the lens keeps the base pitch
       let ww = w, look = p.look;
       for (let k = 0; k < 8; k++) {
-        const lx = p.look.x + (e.x - p.look.x) * ww, ly = p.look.y + (e.y - 1.5 - p.look.y) * ww, lz = p.look.z + (e.z - p.look.z) * ww;
-        const fx = lx - p.pos.x, fz = lz - p.pos.z, fl = Math.hypot(fx, fz) || 1;
+        const lx = p.look.x + (e.x - p.look.x) * ww, ly = by + (e.y - 0.6 - by) * ww, lz = p.look.z + (e.z - p.look.z) * ww;
+        const fx = lx - pos.x, fz = lz - pos.z, fl = Math.hypot(fx, fz) || 1;
         look = { x: lx, y: ly, z: lz };
         if ((fx * tpx + fz * tpz) / (fl * tpl) > 0.05) break; // at most just short of side-on
         ww *= 0.7;
       }
-      return { pos: p.pos, look };
+      const lh = Math.hypot(look.x - pos.x, look.z - pos.z);
+      return { pos, look: { x: look.x, y: Math.max(look.y, pos.y - lh * Math.tan((FLY.beatMaxDown * Math.PI) / 180)), z: look.z } }; // never steeper than ~22 deg down
     };
     return { flyDur, total: flyDur + FLY.hold + FLY.fadeOut + FLY.fadeIn, xs, ys, zs, gy, ly: ly2, len, camEnd, sample, beat, report: { back, agl0, endD, endLat, endPitch, canopyStart: 0, canopyEnd: 0, pinBelowAxis: ((pinPitch - aimPitch) * 180) / Math.PI, valleyEnd: 0 } };
   };
