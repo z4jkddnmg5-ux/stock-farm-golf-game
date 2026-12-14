@@ -6,13 +6,14 @@ import { Course, SharedTerrain, type HoleData, type SharedData, type Surface, ty
 import { World } from "./scene";
 import { DynamicResolution } from "./render-quality";
 import { Sfx } from "./audio";
-import { CLUBS, YD, aimDir, autoSelectClub, clearLipClub, club, recommendPower, simulateShot, yawTo, type ClubId, type CourseLike, type ShotResult } from "./physics";
+import { CLUBS, GREEN_STIMP, YD, aimDir, autoSelectClub, clearLipClub, club, recommendPower, simulateShot, yawTo, type ClubId, type CourseLike, type ShotResult } from "./physics";
 import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } from "./scoring";
 import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
 import { ReplayUi } from "./replay-ui";
 import { ReplayClock, StateGuard, freezeRecord, isGreatShot, type ShotRecord } from "./replay";
 import { Golfer, clubCategory, thirdPersonCam, straightOnDir, frameUse } from "./golfer";
 import { availableGolfers, loadGolferChoice, saveGolferChoice, type GolferDef } from "./golfers";
+import { PREVIEW_LABEL, flatRollFt, loadPreviewMode, meterAtPower, meterScaleFt, nextPreviewMode, powerAtMeter, puttPreview, savePreviewMode, slopeRead, slopeText, type PreviewMode, type SlopeRead } from "./putting";
 import { BAND_ORDER, PUTT_BANDS, PuttSession, RangeSession, breakFromPath, cupSpots, mulberry32, puttSpot, rangeTargets, targetFor, type PracticeKind, type PuttBand, type RangeTarget } from "./practice";
 
 interface ManifestHole { hole: number; par: number; strokeIndex?: number; data: string; naip: string; tees: Record<string, number>; elevChangeFt: number }
@@ -66,6 +67,12 @@ let fast = false;
 let settleT = 0;
 let onGreenYet = false;
 let recommended = 1;
+// putting: dotted break read (difficulty setting in localStorage), the meter scale in feet and the slope read
+let previewMode: PreviewMode = loadPreviewMode();
+let puttScaleFt = 25;
+let puttFresh = true;
+let puttLiveN = 0;
+let slopeInfo: SlopeRead | null = null;
 let previewDirty = true;
 /** the 3rd-person golfer (roster choice, Tanner by default); the ball launches on his impact frame */
 let golfer: Golfer;
@@ -505,6 +512,7 @@ function prepareAim(snap = false): void {
   world.setBall(ball);
   world.focusShadow(ball);
   world.setPuttLine(ball, course.pin);
+  puttFresh = true; slopeInfo = null;
   world.setFlagPulled(false);
   world.setGreenGrid(clubId === "P" || (lie === "fringe" && d < 30));
   meter.phase = 0; meter.value = 0;
@@ -697,10 +705,11 @@ function refreshPreview(): void {
   const d = Math.hypot(course.pin.x - ball.x, course.pin.z - ball.z);
   recommended = recommendPower(course, ball, clubId, yaw, lie);
   if (clubId === "P") {
-    // putt preview: the real roll on the lidar green at the caddie's pace along the current aim line
-    const r = simulateShot(course, ball, { club: "P", power: recommended, accuracy: 0, yaw, wind: { x: 0, z: 0 }, lie }, { noCup: true, noTrees: true, maxTime: 14 });
-    const pts: V3[] = r.path.map((q) => ({ x: q.x, y: q.y + 0.008, z: q.z }));
-    world.showPreview(pts, null, 0.22);
+    // putt preview: dotted break read = the real roll on the lidar green at the caddie's pace along the current aim line (first part of it per the setting)
+    world.showPreview(null, null, 3); // hides the old solid ribbon
+    puttScaleFt = meterScaleFt(recommended);
+    world.showPuttDots(puttPreview(course, ball, yaw, recommended, previewMode).dots, puttFresh);
+    puttFresh = false;
     const key = ball.x.toFixed(2) + "," + ball.z.toFixed(2) + "," + course.pin.x.toFixed(2) + "," + course.pin.z.toFixed(2);
     if (key !== breakKey) {
       breakKey = key;
@@ -708,9 +717,11 @@ function refreshPreview(): void {
       const pw = recommendPower(course, ball, "P", straight, lie);
       const sr = simulateShot(course, ball, { club: "P", power: pw, accuracy: 0, yaw: straight, wind: { x: 0, z: 0 }, lie }, { noCup: true, noTrees: true, maxTime: 14 });
       breakRead = breakFromPath(ball, course.pin, sr.path);
+      slopeInfo = slopeRead(course, ball, course.pin);
     }
   } else {
     // the arc is the shot the meter's gold tick asks for (carry to the pin), not the full club distance
+    world.showPuttDots(null);
     const r = simulateShot(previewCourse(), ball, { club: clubId, power: recommended, accuracy: 0, yaw, wind: { x: 0, z: 0 }, lie }, { stopAtLanding: true, noTrees: true, noCup: true });
     const land = r.path[r.path.length - 1]!;
     const carryYd = Math.hypot(land.x - ball.x, land.z - ball.z) / YD;
@@ -766,8 +777,11 @@ function updateHud(): void {
   const c = club(clubId);
   $("club-name").textContent = c.name;
   $("club-dist").textContent = c.id === "P" ? fmtDist(d, true) : (plannedCarryYd ?? c.carryYd) + " yds";
-  ($("tick") as HTMLElement).style.left = (16 + recommended * 84) + "%";
+  const isPutt = clubId === "P";
+  document.body.dataset.club = isPutt ? "P" : "";
+  ($("tick") as HTMLElement).style.left = (16 + (isPutt ? meterAtPower(recommended, puttScaleFt) : recommended) * 84) + "%";
   $("tick").classList.toggle("hide", mode !== "aim" && mode !== "swing");
+  updatePuttHud(d);
   $("btn-green").classList.toggle("on", camMode === "green");
   $("btn-over").classList.toggle("on", camMode === "overhead");
   $("swing").classList.toggle("disabled", !(mode === "aim" || mode === "swing"));
@@ -776,10 +790,35 @@ function updateHud(): void {
   $("mull-n").textContent = String(round.mulligans);
   $("swing-label").textContent = mode === "swing" ? (meter.phase === 1 ? (clubId === "P" ? "STRIKE" : "POWER") : "SNAP") : clubId === "P" ? "PUTT" : "SWING";
 }
+/** putting HUD: Stimp + slope strip, the meter's feet scale and the pace readout */
+function updatePuttHud(d: number): void {
+  const isPutt = clubId === "P";
+  const strip = $("putt-strip");
+  strip.classList.toggle("hide", !(isPutt && (mode === "aim" || mode === "swing")));
+  if (isPutt) {
+    if (!slopeInfo) slopeInfo = slopeRead(course, ball, course.pin);
+    const t = slopeText(slopeInfo);
+    $("ps-stimp").textContent = "Stimp " + GREEN_STIMP;
+    $("ps-along").textContent = t.along;
+    $("ps-cross").textContent = t.cross;
+    const planned = Math.round(flatRollFt(recommended));
+    $("meter-l").textContent = "0 ft"; $("meter-l").style.marginLeft = "calc(16% - 10px)";
+    $("meter-r").textContent = puttScaleFt + " ft";
+    $("meter-c").textContent = mode === "swing" && meter.phase === 1 ? "Pace " + Math.round(flatRollFt(powerAtMeter(meter.value, puttScaleFt))) + " ft" : "Pace " + planned + " ft";
+    $("tick-ft").textContent = planned + " ft";
+    const plays = Math.round(flatRollFt(recommended) - 0.8);
+    $("club-dist").textContent = fmtDist(d, true) + (Math.abs(plays - Math.round(d / 0.3048)) >= 1 ? " · plays " + plays : "");
+  } else {
+    $("meter-l").textContent = "Snap"; $("meter-l").style.marginLeft = ""; $("meter-c").textContent = "Power"; $("meter-r").textContent = "100%"; $("tick-ft").textContent = "";
+  }
+  $("btn-read").dataset.mode = previewMode;
+  $("read-name").textContent = "Read: " + PREVIEW_LABEL[previewMode];
+}
 function drawMeter(): void {
   // track: 0..16 % = accuracy zone (value -0.16..0), 16..100 % = power 0..1
   const toPct = (v: number) => 16 + v * 84;
-  ($("meter-fill") as HTMLElement).style.width = (meter.phase >= 1 ? Math.max(0, (meter.phase === 1 ? meter.value : meter.power)) * 84 : 0) + "%";
+  const fillV = meter.phase === 1 ? meter.value : clubId === "P" ? meterAtPower(meter.power, puttScaleFt) : meter.power;
+  ($("meter-fill") as HTMLElement).style.width = (meter.phase >= 1 ? Math.max(0, fillV) * 84 : 0) + "%";
   ($("meter-mark") as HTMLElement).style.left = toPct(Math.max(-0.16, meter.value)) + "%";
   $("meter-mark").classList.toggle("hide", meter.phase === 0);
 }
@@ -803,7 +842,7 @@ function swingTap(): void {
   }
   if (mode !== "swing") return;
   if (meter.phase === 1) {
-    meter.power = Math.min(1, meter.value);
+    meter.power = clubId === "P" ? powerAtMeter(meter.value, puttScaleFt) : Math.min(1, meter.value);
     if (clubId === "P") { meter.acc = 0; strike(); return; }
     meter.phase = 2; sfx.tick(); updateHud(); return;
   }
@@ -838,6 +877,7 @@ function strike(): void {
   camMode = "play";
   world.clearTracer();
   world.showPreview(null, null);
+  world.showPuttDots(null);
   updateHud();
 }
 function flash(): void { const f = $("flash"); f.classList.remove("go"); void f.offsetWidth; f.classList.add("go"); }
@@ -858,13 +898,18 @@ function fireImpact(): void {
 function tick(dt: number): void {
   if (rp) { const real = dt; dt = rp.clock.step(dt); replayStep(real); } else replayIdle(dt);
   // Tanner: backswing tracks the power meter; the downswing reaches the ball on its own tempo
-  if (mode === "swing" && meter.phase === 1) golfer.anim.setBackswing(meter.value);
+  if (mode === "swing" && meter.phase === 1) golfer.anim.setBackswing(clubId === "P" ? powerAtMeter(meter.value, puttScaleFt) : meter.value);
   if (golfer.update(dt)) fireImpact();
   if (pendingImpact) { impactDelay -= dt; if (impactDelay < -0.25) fireImpact(); }
   if (mode === "swing") {
     if (meter.phase === 1) {
-      meter.value += dt / (clubId === "P" ? 1.35 : 1.05);
-      if (meter.value >= 1) { meter.value = 1; meter.power = 1; if (clubId === "P") { meter.acc = 0; strike(); } else { meter.phase = 2; updateHud(); } }
+      meter.value += dt / (clubId === "P" ? 1.9 : 1.05);
+      if (meter.value >= 1) { meter.value = 1; meter.power = clubId === "P" ? powerAtMeter(1, puttScaleFt) : 1; if (clubId === "P") { meter.acc = 0; strike(); } else { meter.phase = 2; updateHud(); } }
+      else if (clubId === "P") {
+        // the dotted read follows the meter: what it shows when you let go is the roll the ball takes
+        if (puttLiveN++ % 2 === 0) world.showPuttDots(puttPreview(course, ball, yaw, powerAtMeter(meter.value, puttScaleFt), previewMode).dots);
+        $("meter-c").textContent = "Pace " + Math.round(flatRollFt(powerAtMeter(meter.value, puttScaleFt))) + " ft";
+      }
     } else if (meter.phase === 2) {
       meter.value -= dt * 1.35;
       if (meter.value <= -0.16) { meter.value = -0.16; meter.acc = -1; strike(); }
@@ -988,8 +1033,8 @@ function flightTick(dt: number): void {
     else if (e.type === "bounce" && e.surface === "cart") sfx.clack();
     else if (e.type === "tree") { sfx.rustle(); world.puff(e.p, "leaves"); }
     else if (e.type === "trunk") { sfx.clack(); world.puff(e.p, "leaves"); }
-    else if (e.type === "lipout") { sfx.clack(); toast("Lip out!", "So close"); }
-    else if (e.type === "cup") sfx.rattle();
+    else if (e.type === "lipout") { sfx.clack(); world.cupPulse("lip"); toast("Lip out!", "So close"); }
+    else if (e.type === "cup") { sfx.cupDrop(e.v ?? 1); world.cupPulse("drop"); }
     else if (e.type === "water") { sfx.splash(); world.puff(e.p, "splash"); }
   }
   world.setBall(p);
@@ -1304,6 +1349,13 @@ function bindInput(): void {
   $("start-range").addEventListener("click", () => void enterPractice("range"));
   $("start-putting").addEventListener("click", () => void enterPractice("putting"));
   $("btn-home").addEventListener("click", () => { sfx.unlock(); openMenu(); });
+  $("btn-read").addEventListener("click", () => {
+    if (mode !== "aim") return;
+    sfx.unlock(); sfx.tick();
+    previewMode = nextPreviewMode(previewMode); savePreviewMode(previewMode);
+    previewDirty = true; puttFresh = true; updateHud();
+    toast("Break read: " + PREVIEW_LABEL[previewMode], previewMode === "full" ? "Dots show the whole roll" : previewMode === "partial" ? "Dots show the first part of the roll" : "Read the greens yourself");
+  });
   $("btn-band").addEventListener("click", () => {
     if (!putt || mode !== "aim") return;
     sfx.unlock();
