@@ -663,7 +663,8 @@ export class World {
         .replace("#include <roughnessmap_fragment>", [
           "#include <roughnessmap_fragment>",
           // bentgrass with a faint dew sheen toward the sun; dry sand matte
-          "roughnessFactor = mix(roughnessFactor, 0.6, isGreen * clamp(1.0 - gDist / 120.0, 0.0, 1.0));",
+          // greens: matte bentgrass; the sun specular is also damped below so dapple gaps never blow out to white patches
+          "roughnessFactor = mix(roughnessFactor, 0.85, isGreen * clamp(1.0 - gDist / 120.0, 0.0, 1.0));",
           "roughnessFactor = mix(roughnessFactor, 0.84, inner);",
           // fairway: light (away-leaning) stripes a touch glossier than dark ones
           "roughnessFactor = mix(roughnessFactor, 0.86 - fLean * 0.06, isFair);",
@@ -687,6 +688,7 @@ export class World {
           " normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);",
           "}",
         ].join("\n"))
+        .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directSpecular *= mix(1.0, 0.15, isGreen);\nreflectedLight.indirectSpecular *= mix(1.0, 0.15, isGreen);")
         .replace("#include <emissivemap_fragment>", [
           "#include <emissivemap_fragment>",
           // quartz sand micro-sparkle + morning dew glints on the greens: view-dependent, so they twinkle as the camera moves
