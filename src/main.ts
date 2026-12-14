@@ -488,6 +488,7 @@ function prepareAim(snap = false): void {
     clubId = clearLipClub(course, ball, clubId, yaw, lie); // from sand: a club that actually clears the lip
   }
   world.inFlight = false;
+  world.clearTracer(); // the last ball's trail must not streak through the foreground of the next address view
   world.setBall(ball);
   world.focusShadow(ball);
   world.setPuttLine(ball, course.pin);

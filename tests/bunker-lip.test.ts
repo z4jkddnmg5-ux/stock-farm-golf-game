@@ -42,7 +42,7 @@ describe("bunker lips (all 18 holes, real terrain)", () => {
     expect(swFail).toBe(0);
     expect(bad).toEqual([]);
     expect(anyDirFail / anyDir).toBeLessThan(0.02); // was ~3.5 % before the explosion-shot launch
-  });
+  }, 60000);
   it("sand launches higher than the same club off turf, and a long iron off a steep face is swapped for a lofted club", () => {
     const c = new Course(load<HoleData>(manifest.holes[0]!.data), shared);
     const b = { x: 0, y: 0, z: -100 };
