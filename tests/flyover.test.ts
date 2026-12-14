@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { Course, SharedTerrain, type HoleData, type SharedData } from "../src/course";
-import { FLY, FlyoverLog, FlyoverRun, KEY_FLYOVER, buildFlyPath, envelope, flyInputFor, loadFlyoverPref, saveFlyoverPref, type FlyPose } from "../src/flyover";
+import { FLY, FLY_VIEWS, TreeIndex, canopyFraction, canopyViews, pitchDeg, FlyoverLog, FlyoverRun, KEY_FLYOVER, buildFlyPath, envelope, flyInputFor, loadFlyoverPref, saveFlyoverPref, type FlyPose } from "../src/flyover";
 
 const load = <T>(p: string) => JSON.parse(readFileSync(new URL("../public/" + p, import.meta.url), "utf8")) as T;
 const manifest = load<{ holes: { hole: number; par: number; data: string }[]; shared: string }>("course-manifest.json");
@@ -37,7 +37,17 @@ describe("flyover path (real hole data)", () => {
       expect(maxJump).toBeLessThan(3.5); // < ~210 m/s at 60 fps: no teleports
       const end = p.sample(p.flyDur);
       expect(Math.hypot(end.look.x - inp.pin.x, end.look.z - inp.pin.z)).toBeLessThan(0.5); // ends looking at the pin
-      expect(Math.hypot(end.pos.x - inp.pin.x, end.pos.z - inp.pin.z)).toBeLessThan(Math.min(60, pinD0)); // and arrives near the green
+      expect(end.look.y).toBeGreaterThanOrEqual(inp.pin.y + 1.3); // (from the pin up: a high rest point aims over the pin, never below it)
+      expect(Math.hypot(end.pos.x - inp.pin.x, end.pos.z - inp.pin.z)).toBeLessThan(Math.min(72, pinD0)); // and arrives near the green
+      // closing view: flat (horizon in the upper part of the frame, crisp mountains, not the near valley), green in frame, no close pines in it
+      expect(pitchDeg(end)).toBeLessThanOrEqual(17); expect(pitchDeg(end)).toBeGreaterThanOrEqual(8);
+      expect(p.report.pinBelowAxis).toBeLessThanOrEqual(12); // the pin stays inside the lower part of the 50 deg view
+      const idx = new TreeIndex(inp.trees);
+      for (const v of FLY_VIEWS) {
+        expect(canopyFraction(end, idx, v.fov, v.aspect)).toBeLessThanOrEqual(0.1);
+        expect(canopyFraction(p.sample(0), idx, v.fov, v.aspect)).toBeLessThanOrEqual(0.1); // opening frame: no wall of canopy beside the lens
+        expect(canopyFraction(p.sample(0.8), idx, v.fov, v.aspect)).toBeLessThanOrEqual(0.15);
+      }
       // starts behind / at the tee
       const s0 = p.sample(0).pos; expect(Math.hypot(s0.x - inp.tee.x, s0.z - inp.tee.z)).toBeLessThanOrEqual(FLY.back + 0.5);
       // stays near the traced centreline (never invents a line across the property)
@@ -50,6 +60,19 @@ describe("flyover path (real hole data)", () => {
       }
     });
   }
+  it("builds fast enough to start with no frame hitch (all holes and tees, worst case)", () => {
+    let worst = 0;
+    for (const c of courses) for (const teeId of ["gold", "copper", "silver"]) { const inp = flyInputFor(c, teeId), t0 = performance.now(); buildFlyPath(inp); worst = Math.max(worst, performance.now() - t0); }
+    expect(worst).toBeLessThan(120);
+  });
+  it("the canopy check sees a wall of pines (and an open sky)", () => {
+    const c = courses[17]!, inp = flyInputFor(c, "gold"), idx = new TreeIndex(inp.trees), p = buildFlyPath(inp), a = p.sample(0);
+    const low = { pos: { ...a.pos, y: c.heightAt(a.pos.x, a.pos.z) + 14 }, look: a.look }; // the old opening on hole 18: inside the trees
+    expect(canopyViews(low, idx)).toBeGreaterThan(0.3);
+    expect(canopyViews(a, idx)).toBeLessThanOrEqual(0.1);
+    const sky = { pos: { x: 0, y: 500, z: 0 }, look: { x: 0, y: 499, z: -100 } };
+    expect(canopyViews(sky, idx)).toBe(0);
+  });
   it("envelope never dips below its input", () => {
     const v = new Float64Array(200).map((_, i) => Math.sin(i * 0.3) * 10 + (i % 17 === 0 ? 30 : 0));
     const e = envelope(v, 6); v.forEach((x, i) => expect(e[i]!).toBeGreaterThanOrEqual(x - 1e-9));

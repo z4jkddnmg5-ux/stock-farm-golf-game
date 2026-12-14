@@ -32,7 +32,10 @@ export const FLY = {
   treeClear: 6, // m above any pine crown the camera passes over (plus its radius + 6 m sideways)
   treeSide: 16, // m beyond a crown's radius inside which the camera stays above that crown's top
   lookAhead: 78, // m along the line the camera looks
-  stopShort: 40, // m short of the pin the camera comes to rest
+  stopShort: 40, // m short of the pin the camera comes to rest (the closing search tries +8, +18, +28)
+  endPitchMax: 15, // deg: the closing view never looks down steeper than this
+  endPitch: 13, // deg the closing view looks down at the pin: flat, horizon in the upper quarter of the frame
+  canopyGoal: 0.03, // close-canopy share of the opening / closing frame the path search aims for (the test limit is 10%)
   hold: 0.55, // s held on the green before the hand-off
   fadeOut: 0.4, // s dip to dark
   fadeIn: 0.5, // s up from dark on the tee camera
@@ -80,6 +83,8 @@ export interface FlyPath {
   /** length (m) of the line from the start to the pin, and where the camera stops on it */
   len: number; camEnd: number;
   sample(t: number): FlyPose;
+  /** what the start / rest search chose (and the close-canopy share of its opening and closing frames) */
+  report: { back: number; agl0: number; endD: number; endLat: number; endPitch: number; canopyStart: number; canopyEnd: number; /** deg the pin sits below the closing view's axis */ pinBelowAxis: number };
 }
 
 /** The fly-in input for a loaded hole: its traced centreline, lidar terrain, real pines and the pin, from the chosen tee. */
@@ -134,99 +139,210 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
   // start behind the tee, opposite the first stretch of the line, kept on the hole
   const ahead = line.find((p) => Math.hypot(p.x - tee.x, p.z - tee.z) > 20) ?? line[line.length - 1]!;
   let dx = ahead.x - tee.x, dz = ahead.z - tee.z; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
-  // how far back: the farthest spot (on the hole) whose opening view is not filled by tall pines standing right beside the lens
-  const teeG = c.ground(tee.x, tee.z);
-  let back = 4, bestCrowd = Infinity;
-  for (let bk = FLY.back; bk >= 4; bk -= 3) {
-    const sx = tee.x - dx * bk, sz = tee.z - dz * bk;
-    if (!inB(sx, sz)) continue;
-    const camY = Math.max(teeG, c.ground(sx, sz)) + FLY.startAgl;
-    let crowd = 0;
-    for (const t of c.trees) if (Math.hypot(t.x - sx, t.z - sz) < t.r + 20 && t.y0 + t.h > camY - 8) crowd++;
-    if (crowd < bestCrowd) { bestCrowd = crowd; back = bk; }
-    if (crowd === 0) break;
-  }
-  // still pines around the start (a tee cut into the woods): open from above their crowns instead of beside them
-  let crownTop = -Infinity;
-  { const sx = tee.x - dx * back, sz = tee.z - dz * back; for (const t of c.trees) if (Math.hypot(t.x - sx, t.z - sz) < t.r + 20) crownTop = Math.max(crownTop, t.y0 + t.h); }
-  line.unshift({ x: tee.x - dx * back, z: tee.z - dz * back });
-  // dense, smoothed horizontal line (moving average, window shrinking to 0 at both ends so the start and the pin stay put)
-  const raw = resample(line, FLY.step);
-  const W = 12; // +-24 m
-  const pts = raw.map((p, i) => {
-    const w = Math.min(W, i, raw.length - 1 - i);
-    if (w <= 0) return { ...p };
-    let sx = 0, sz = 0, n = 0;
-    for (let k = -w; k <= w; k++) { const q = raw[i + k]!; sx += q.x; sz += q.z; n++; }
-    return { x: sx / n, z: sz / n };
-  });
-  // keep every sample on the hole (smoothing can only pull inward, but be strict)
-  for (const p of pts) { p.x = clamp(p.x, b.minX + m, b.maxX - m); p.z = clamp(p.z, b.minZ + m, b.maxZ - m); }
-  const n = pts.length;
-  const s = new Float64Array(n);
-  for (let i = 1; i < n; i++) s[i] = s[i - 1]! + Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.z - pts[i - 1]!.z);
-  const len = s[n - 1]!;
-  const camEnd = Math.max(len * 0.55, len - Math.min(FLY.stopShort, Math.max(18, len * 0.22)));
-  // heights: ground, what the camera must clear (terrain + pines), the designed altitude profile; then an upper envelope keeps it smooth
-  const gy = new Float64Array(n), req = new Float64Array(n);
-  const holeLen = Math.max(60, len - back);
-  const cruise = clamp(holeLen * 0.085, 24, 42);
-  for (let i = 0; i < n; i++) {
-    const p = pts[i]!; gy[i] = c.ground(p.x, p.z);
-    let r = gy[i]! + FLY.minAgl;
-    for (const t of c.trees) {
-      if (Math.abs(t.x - p.x) > t.r + FLY.treeSide || Math.abs(t.z - p.z) > t.r + FLY.treeSide) continue;
-      const hd = Math.hypot(t.x - p.x, t.z - p.z);
-      if (hd < t.r + 6) r = Math.max(r, t.y0 + t.h + FLY.treeClear); // over a crown: well clear of it
-      else if (hd < t.r + FLY.treeSide) r = Math.max(r, t.y0 + t.h + 2); // beside one: still above the crowns, never flying among the trunks
+  const idx = new TreeIndex(c.trees);
+  const gAt = (x: number, z: number) => c.ground(x, z);
+
+  /** One complete path for a choice of start (m behind the tee, height over the ground), and rest point (m short of the pin, sideways offset, camera pitch). */
+  const make = (back: number, agl0: number, endD: number, endLat: number, endPitch: number): FlyPath => {
+    const ln = line.map((p) => ({ ...p }));
+    ln.unshift({ x: tee.x - dx * back, z: tee.z - dz * back });
+    // dense, smoothed horizontal line (moving average, window shrinking to 0 at both ends so the start and the pin stay put)
+    const raw = resample(ln, FLY.step);
+    const W = 12; // +-24 m
+    const pts = raw.map((p, i) => {
+      const w = Math.min(W, i, raw.length - 1 - i);
+      if (w <= 0) return { ...p };
+      let sx = 0, sz = 0, n = 0;
+      for (let k = -w; k <= w; k++) { const q = raw[i + k]!; sx += q.x; sz += q.z; n++; }
+      return { x: sx / n, z: sz / n };
+    });
+    const n = pts.length;
+    const arc = (): Float64Array => { const a2 = new Float64Array(n); for (let i = 1; i < n; i++) a2[i] = a2[i - 1]! + Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.z - pts[i - 1]!.z); return a2; };
+    let s = arc();
+    const camEnd0 = Math.max(s[n - 1]! * 0.55, s[n - 1]! - endD);
+    // the rest point slides sideways (endLat) so near pines stay out of the closing frame; the look-only tail goes back to the line
+    if (endLat !== 0) {
+      const sh = pts.map((p) => ({ ...p }));
+      for (let i = 0; i < n; i++) {
+        const p0 = sh[Math.max(0, i - 1)]!, p1 = sh[Math.min(n - 1, i + 1)]!;
+        let tx = p1.x - p0.x, tz = p1.z - p0.z; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+        const w = smooth01(camEnd0 * 0.5, camEnd0, s[i]!) * (1 - smooth01(camEnd0, camEnd0 + 12, s[i]!));
+        pts[i]!.x = sh[i]!.x - tz * endLat * w; pts[i]!.z = sh[i]!.z + tx * endLat * w;
+      }
     }
-    req[i] = r;
+    // keep every sample on the hole
+    for (const p of pts) { p.x = clamp(p.x, b.minX + m, b.maxX - m); p.z = clamp(p.z, b.minZ + m, b.maxZ - m); }
+    s = arc();
+    const len = s[n - 1]!;
+    const camEnd = Math.max(len * 0.55, len - endD);
+    // heights: ground, what the camera must clear (terrain + pines), the designed altitude profile; then an upper envelope keeps it smooth
+    const gy = new Float64Array(n), req = new Float64Array(n);
+    const holeLen = Math.max(60, len - back);
+    const cruise = clamp(holeLen * 0.085, 24, 42);
+    for (let i = 0; i < n; i++) {
+      const p = pts[i]!; gy[i] = gAt(p.x, p.z);
+      let r = gy[i]! + FLY.minAgl;
+      idx.near(p.x, p.z, (t) => {
+        const hd = Math.hypot(t.x - p.x, t.z - p.z);
+        if (hd < t.r + 6) r = Math.max(r, t.y0 + t.h + FLY.treeClear); // over a crown: well clear of it
+        else if (hd < t.r + FLY.treeSide) r = Math.max(r, t.y0 + t.h + 2); // beside one: still above the crowns, never flying among the trunks
+      });
+      req[i] = r;
+    }
+    const gs = envelope(gy, 15);
+    // closing height: the camera rests where the view down to the pin sits at endPitch (a flat look, horizon high in the frame, crisp mountains)
+    const restAt = (d: number) => { let k = 1; while (k < n - 1 && s[k]! < d) k++; const f = clamp((d - s[k - 1]!) / Math.max(1e-9, s[k]! - s[k - 1]!), 0, 1); return { x: pts[k - 1]!.x + (pts[k]!.x - pts[k - 1]!.x) * f, z: pts[k - 1]!.z + (pts[k]!.z - pts[k - 1]!.z) * f }; };
+    const rest = restAt(camEnd), restD = Math.hypot(rest.x - pin.x, rest.z - pin.z);
+    const pinLook = pin.y + 1.4;
+    let endY = pinLook + restD * Math.tan((endPitch * Math.PI) / 180);
+    let ys: Float64Array = new Float64Array(n);
+    const build = (): void => {
+      const des = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const u = s[i]! / Math.max(1, camEnd);
+        const aglStart = agl0 + (cruise - agl0) * smooth01(0.0, 0.32, u);
+        const cy = gs[i]! + aglStart;
+        des[i] = Math.max(cy + (endY - cy) * smooth01(0.55, 0.88, u), req[i]!);
+      }
+      ys = envelope(envelope(des, 12), 8);
+    };
+    build();
+    // the smoothing keeps a little of the earlier, higher cruise: two corrections bring the real closing pitch onto the target
+    for (let k = 0; k < 2; k++) {
+      const yRest = interp(s, ys, camEnd);
+      const pitchNow = Math.atan2(yRest - pinLook, restD);
+      endY -= (Math.tan(pitchNow) - Math.tan((endPitch * Math.PI) / 180)) * restD;
+      build();
+    }
+    // look targets: on the ground (+1 m), the pin (+1.4 m) at the end. Where the terrain forces the lens higher than the closing pitch wants, the aim point
+    // rises above the pin (the green sits in the lower part of the frame) so the view never tips steeper than FLY.endPitchMax: horizon high, crisp mountains
+    const yRest = interp(s, ys, camEnd);
+    const pinPitch = Math.atan2(yRest - pinLook, restD), aimPitch = Math.min(pinPitch, (FLY.endPitchMax * Math.PI) / 180);
+    const lift = Math.max(0, restD * (Math.tan(pinPitch) - Math.tan(aimPitch)));
+    const ly = new Float64Array(n);
+    for (let i = 0; i < n; i++) ly[i] = gy[i]! + 1 + lift * smooth01(len - 110, len, s[i]!);
+    ly[n - 1] = pinLook + lift;
+    const ly2 = new Float64Array(n); // light blur so the look point never jitters over bumps
+    for (let i = 0; i < n; i++) { let a2 = 0, k2 = 0; for (let k = -4; k <= 4; k++) { const j = i + k; if (j < 0 || j >= n) continue; a2 += ly[j]!; k2++; } ly2[i] = i === n - 1 ? ly[i]! : a2 / k2; }
+    const xs = new Float64Array(n), zs = new Float64Array(n);
+    for (let i = 0; i < n; i++) { xs[i] = pts[i]!.x; zs[i] = pts[i]!.z; }
+    const at = (arr: Float64Array, d: number): number => interp(s, arr, d);
+    // velocity profile (as the VR flyover): ease off the tee, cruise, ease into the green, integrated into a distance table
+    const flyDur = clamp(4.6 + camEnd / 170, 5.2, 7.6);
+    const K = 512, vel = (u: number) => 0.22 + 0.78 * smooth01(0.0, 0.3, u) - 0.74 * smooth01(0.66, 1.0, u);
+    const cum = new Float64Array(K + 1);
+    for (let k = 1; k <= K; k++) cum[k] = cum[k - 1]! + (vel((k - 1) / K) + vel(k / K)) / 2;
+    const ease = (u: number): number => { const t = clamp(u, 0, 1) * K, k = Math.floor(t); return k >= K ? 1 : (cum[k]! + (cum[k + 1]! - cum[k]!) * (t - k)) / cum[K]!; };
+    // the look point runs FLY.lookAhead m ahead and softly settles on the pin (smooth min, no kink)
+    const sm = 30;
+    const lookS = (d: number): number => {
+      const a2 = d + Math.max(FLY.lookAhead, len - camEnd + sm), bb = len; // far enough ahead that the look point is exactly on the pin when the camera rests
+      const h = clamp(0.5 + (0.5 * (bb - a2)) / sm, 0, 1);
+      return clamp(bb + (a2 - bb) * h - sm * h * (1 - h), 0, len);
+    };
+    const sample = (t: number): FlyPose => {
+      const d = camEnd * ease(t / flyDur);
+      const L = lookS(d);
+      return { pos: { x: at(xs, d), y: at(ys, d), z: at(zs, d) }, look: { x: at(xs, L), y: at(ly2, L), z: at(zs, L) } };
+    };
+    return { flyDur, total: flyDur + FLY.hold + FLY.fadeOut + FLY.fadeIn, xs, ys, zs, gy, ly: ly2, len, camEnd, sample, report: { back, agl0, endD, endLat, endPitch, canopyStart: 0, canopyEnd: 0, pinBelowAxis: ((pinPitch - aimPitch) * 180) / Math.PI } };
+  };
+
+  // opening: the farthest / lowest start whose first frame is not filled by close canopy (a tee cut into the woods starts higher, over the crowns)
+  let best: FlyPath | null = null, bestC = Infinity;
+  search: for (const bk of [FLY.back, 28, 22, 16, 10, 4]) {
+    const sx = tee.x - dx * bk, sz = tee.z - dz * bk;
+    if (!inB(sx, sz) && bk !== 4) continue;
+    for (const a0 of [FLY.startAgl, 26, 36, 46, 56]) {
+      const p = make(bk, a0, FLY.stopShort + 8, 0, FLY.endPitch);
+      const cs = canopyViews(p.sample(0), idx);
+      if (cs < bestC) { bestC = cs; best = p; best.report.canopyStart = cs; }
+      if (cs <= FLY.canopyGoal) break search;
+    }
   }
-  const gs = envelope(gy, 15);
-  const des = new Float64Array(n);
-  const agl0 = clamp(Math.max(FLY.startAgl, crownTop + 9 - gs[0]!), FLY.startAgl, 40);
-  for (let i = 0; i < n; i++) {
-    const u = s[i]! / Math.max(1, camEnd);
-    const agl = agl0 + (cruise - agl0) * smooth01(0.0, 0.32, u) - (cruise - FLY.endAgl) * smooth01(0.62, 1.0, u);
-    des[i] = Math.max(gs[i]! + agl, req[i]!);
+  const r0 = best!.report;
+  // closing: a flat look from a rest point whose frame has no close pines in it and where the green sits near the middle of the frame
+  const ends: [number, number][] = [[48, 0], [48, -9], [48, 9], [58, 0], [58, -12], [58, 12], [68, 0], [68, -16], [68, 16], [48, -18], [48, 18], [68, -26], [68, 26]];
+  let fin: FlyPath = best!, finC = Infinity;
+  for (const [endD, lat] of ends) {
+    const p = make(r0.back, r0.agl0, endD, lat, FLY.endPitch);
+    const ce = canopyViews(p.sample(p.flyDur), idx);
+    const sc = ce + Math.max(0, p.report.pinBelowAxis - 9) * 0.05; // a green far down the frame is as bad as pines in it
+    if (sc < finC) { finC = sc; fin = p; fin.report.canopyEnd = ce; }
+    if (sc <= FLY.canopyGoal) break;
   }
-  const ys = envelope(envelope(des, 12), 8);
-  // look targets: on the ground (+1 m), the pin (+1.4 m) at the end
-  const ly = new Float64Array(n);
-  for (let i = 0; i < n; i++) ly[i] = gy[i]! + 1;
-  ly[n - 1] = pin.y + 1.4;
-  const ly2 = new Float64Array(n); // light blur so the look point never jitters over bumps
-  for (let i = 0; i < n; i++) { let a = 0, k2 = 0; for (let k = -4; k <= 4; k++) { const j = i + k; if (j < 0 || j >= n) continue; a += ly[j]!; k2++; } ly2[i] = i === n - 1 ? ly[i]! : a / k2; }
-  const xs = new Float64Array(n), zs = new Float64Array(n);
-  for (let i = 0; i < n; i++) { xs[i] = pts[i]!.x; zs[i] = pts[i]!.z; }
-  const at = (arr: Float64Array, d: number): number => {
-    if (d <= 0) return arr[0]!;
-    if (d >= len) return arr[n - 1]!;
-    let lo = 0, hi = n - 1;
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (s[mid]! <= d) lo = mid; else hi = mid; }
-    const f = (d - s[lo]!) / Math.max(1e-9, s[hi]! - s[lo]!);
-    return arr[lo]! + (arr[hi]! - arr[lo]!) * f;
-  };
-  // velocity profile (as the VR flyover): ease off the tee, cruise, ease into the green, integrated into a distance table
-  const flyDur = clamp(4.6 + camEnd / 170, 5.2, 7.6);
-  const K = 512, vel = (u: number) => 0.22 + 0.78 * smooth01(0.0, 0.3, u) - 0.74 * smooth01(0.66, 1.0, u);
-  const cum = new Float64Array(K + 1);
-  for (let k = 1; k <= K; k++) cum[k] = cum[k - 1]! + (vel((k - 1) / K) + vel(k / K)) / 2;
-  const ease = (u: number): number => { const t = clamp(u, 0, 1) * K, k = Math.floor(t); return k >= K ? 1 : (cum[k]! + (cum[k + 1]! - cum[k]!) * (t - k)) / cum[K]!; };
-  // the look point runs FLY.lookAhead m ahead and softly settles on the pin (smooth min, no kink)
-  const sm = 30;
-  const lookS = (d: number): number => {
-    const a = d + FLY.lookAhead, bb = len;
-    const h = clamp(0.5 + (0.5 * (bb - a)) / sm, 0, 1);
-    return clamp(bb + (a - bb) * h - sm * h * (1 - h), 0, len);
-  };
-  const sample = (t: number): FlyPose => {
-    const d = camEnd * ease(t / flyDur);
-    const L = lookS(d);
-    return { pos: { x: at(xs, d), y: at(ys, d), z: at(zs, d) }, look: { x: at(xs, L), y: at(ly2, L), z: at(zs, L) } };
-  };
-  return { flyDur, total: flyDur + FLY.hold + FLY.fadeOut + FLY.fadeIn, xs, ys, zs, gy, ly: ly2, len, camEnd, sample };
+  fin.report.canopyStart = r0.canopyStart;
+  return fin;
 }
+
+function interp(s: Float64Array, arr: Float64Array, d: number): number {
+  const n = arr.length;
+  if (d <= 0) return arr[0]!;
+  if (d >= s[n - 1]!) return arr[n - 1]!;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (s[mid]! <= d) lo = mid; else hi = mid; }
+  const f = (d - s[lo]!) / Math.max(1e-9, s[hi]! - s[lo]!);
+  return arr[lo]! + (arr[hi]! - arr[lo]!) * f;
+}
+
+/** Trees bucketed on a coarse grid: the opening / closing frames are checked against the pines near the lens without scanning the whole hole. */
+export class TreeIndex {
+  private m = new Map<number, FlyTree[]>();
+  private static C = 16;
+  constructor(trees: FlyTree[]) {
+    for (const t of trees) { const k = TreeIndex.key(Math.floor(t.x / TreeIndex.C), Math.floor(t.z / TreeIndex.C)); const l = this.m.get(k); if (l) l.push(t); else this.m.set(k, [t]); }
+  }
+  private static key(i: number, j: number): number { return i * 100003 + j; }
+  /** every tree in the cells covering radius rad around (x, z) (a superset of those within rad) */
+  within(x: number, z: number, rad: number, fn: (t: FlyTree) => void): void {
+    const C = TreeIndex.C, i0 = Math.floor((x - rad) / C), i1 = Math.floor((x + rad) / C), j0 = Math.floor((z - rad) / C), j1 = Math.floor((z + rad) / C);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const l = this.m.get(TreeIndex.key(i, j)); if (l) for (const t of l) fn(t); }
+  }
+  /** every tree whose centre is in the 3 x 3 cells around (x, z) (a superset of those within 16 m) */
+  near(x: number, z: number, fn: (t: FlyTree) => void): void {
+    const i0 = Math.floor(x / TreeIndex.C), j0 = Math.floor(z / TreeIndex.C);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const l = this.m.get(TreeIndex.key(i0 + i, j0 + j)); if (l) for (const t of l) fn(t); }
+  }
+}
+
+/** The two views the game renders: landscape (50 deg vertical, 16:9) and portrait phones (62 deg, ~9:19.5). */
+export const FLY_VIEWS: { fov: number; aspect: number }[] = [{ fov: 50, aspect: 16 / 9 }, { fov: 62, aspect: 0.46 }];
+
+/**
+ * Share (0..1) of the frame covered by pine canopy within `range` m of the lens: a grid of view rays is marched against the real pine
+ * crowns (cone-tapered cylinders, bare trunk skipped). A wall of dark canopy beside the camera scores high; open sky and a clear fairway score 0.
+ */
+export function canopyFraction(pose: FlyPose, idx: TreeIndex, fovDeg: number, aspect: number, range = 40, cols = 16, rows = 9): number {
+  const loc: FlyTree[] = [];
+  idx.within(pose.pos.x, pose.pos.z, range + 14, (t) => { if (t.y0 + t.h * 1.04 > pose.pos.y - range && Math.hypot(t.x - pose.pos.x, t.z - pose.pos.z) < range + t.r) loc.push(t); });
+  let fx = pose.look.x - pose.pos.x, fy = pose.look.y - pose.pos.y, fz = pose.look.z - pose.pos.z;
+  const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+  let rx = -fz, rz = fx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl; // right = forward x up
+  const ux = -rz * fy, uy = fx * rz - fz * rx, uz = rx * fy; // up = right x forward
+  const tv = Math.tan((fovDeg * Math.PI) / 360), th = tv * aspect;
+  let hit = 0;
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const nx = ((i + 0.5) / cols) * 2 - 1, ny = 1 - ((j + 0.5) / rows) * 2;
+    let vx = fx + rx * nx * th + ux * ny * tv, vy = fy + uy * ny * tv, vz = fz + rz * nx * th + uz * ny * tv;
+    const vl = Math.hypot(vx, vy, vz); vx /= vl; vy /= vl; vz /= vl;
+    let found = false;
+    for (let d = 3; d <= range && !found; d += 3) {
+      const x = pose.pos.x + vx * d, y = pose.pos.y + vy * d, z = pose.pos.z + vz * d;
+      for (let q = 0; q < loc.length; q++) {
+        const t = loc[q]!, k = (y - t.y0) / t.h;
+        if (k < 0.18 || k > 1.04) continue;
+        const ex = t.x - x, ez = t.z - z, rr = t.r * (1 - k * 0.45) + 0.3;
+        if (ex * ex + ez * ez < rr * rr) { found = true; break; }
+      }
+    }
+    if (found) hit++;
+  }
+  return hit / (cols * rows);
+}
+/** worst canopy share over the landscape and portrait views */
+export function canopyViews(pose: FlyPose, idx: TreeIndex): number { return Math.max(...FLY_VIEWS.map((v) => canopyFraction(pose, idx, v.fov, v.aspect))); }
+/** downward pitch (deg) of a pose */
+export function pitchDeg(pose: FlyPose): number { return (Math.atan2(pose.pos.y - pose.look.y, Math.hypot(pose.look.x - pose.pos.x, pose.look.z - pose.pos.z)) * 180) / Math.PI; }
 
 export type FlyPhase = "fly" | "hold" | "out" | "in" | "done";
 export interface FlyFrame { phase: FlyPhase; pose: FlyPose; /** 0..1 dark overlay */ fade: number; /** 0..1 title card */ card: number; /** true on the one frame the view cuts to the tee camera */ cut: boolean }
