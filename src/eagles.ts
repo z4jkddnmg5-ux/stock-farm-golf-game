@@ -227,6 +227,16 @@ export class EaglePair {
   state(i: 0 | 1, clock = this.clock): EagleState { return this.birds[i].state(this.tOf(i, clock)); }
   /** midpoint of the pair */
   centroid(clock = this.clock): EV3 { const a = this.birds[0].position(this.tOf(0, clock)), b = this.birds[1].position(this.tOf(1, clock)); return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 }; }
+  /** the soaring clock where the pair, dmin..dmax m out, is heading most directly at a point (the eagle cam: gliding in toward their tree) */
+  clockApproaching(p: { x: number; z: number }, dmin = 28, dmax = 48): number {
+    const b = this.birds[0]; let best = b.tSoar + EAGLE.lag + 2, bs = -Infinity;
+    for (let c = b.tSoar + EAGLE.lag + 2; c < b.tLand - 8; c += 0.1) {
+      const q = this.centroid(c), d = Math.hypot(p.x - q.x, p.z - q.z), y = this.yaw(c);
+      const sc = (Math.cos(y) * (p.x - q.x) + Math.sin(y) * (p.z - q.z)) / d - (d < dmin ? (dmin - d) / 10 : d > dmax ? (d - dmax) / 10 : 0);
+      if (sc > bs) { bs = sc; best = c; }
+    }
+    return best;
+  }
   /** the pair's mean heading (rad) */
   yaw(clock = this.clock): number { const a = this.state(0, clock).yaw, b = this.state(1, clock).yaw; return Math.atan2(Math.sin(a) + Math.sin(b), Math.cos(a) + Math.cos(b)); }
   /** both in the air (not perched / landing / taking off) */

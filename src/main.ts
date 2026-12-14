@@ -1354,7 +1354,7 @@ function startEagleCam(): void {
   const site = e.pair.site, top = site.tree.y0 + site.tree.h;
   const tree = { x: site.tree.x, z: site.tree.z, top };
   void tree;
-  const run = new EagleCamRun((t) => eagleCamPose(e.pair.centroid(), e.pair.yaw(), site.center, (x, z) => course.inBounds(x, z) ? course.heightAt(x, z) : course.midAt(x, z), t));
+  const run = new EagleCamRun((t) => eagleCamPose(e.pair.state(0).pos, e.pair.state(1).pos, e.pair.yaw(), site.center, (x, z) => course.inBounds(x, z) ? course.heightAt(x, z) : course.midAt(x, z), t));
   eagle = { run, saved: world.cameraState(), moved: false };
   mode = "eagle";
   eagleUi.show();
@@ -1367,7 +1367,7 @@ function eagleTick(dt: number): void {
   if (f.cutIn && e) {
     // under the dark layer: the pair is put on its lazy circle just off the tree (they are always somewhere on it), then the lens joins them
     const s = e.pair.site;
-    e.pair.clock = e.pair.clockNear({ x: s.center.x + (s.tree.x - s.center.x) * 0.45, y: s.alt, z: s.center.z + (s.tree.z - s.center.z) * 0.45 });
+    e.pair.clock = e.pair.clockApproaching({ x: s.tree.x, z: s.tree.z }) - 0.8;
     world.showPreview(null, null, 3); world.showPuttDots(null);
     eagle.moved = true;
   }

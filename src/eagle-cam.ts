@@ -14,7 +14,7 @@ export const ECAM = {
   fadeOut: 0.35, // s dip to dark at the end
   fadeIn: 0.4, // s up from dark on the restored game camera
   skipFade: 0.22,
-  dist: 10, // m from the pair's midpoint to the lens (each bird ~15 % of the frame width)
+  dist: 4.5, // m the lens sits behind the trailing bird (plus ~4 m to the side)
   minAgl: 3, // m: the lens never comes nearer the ground than this
 } as const;
 
@@ -29,17 +29,16 @@ export class EagleCamLog {
   reset(): void { this.played = false; }
 }
 
-/** the tracking shot: alongside the pair at their altitude, on the outside of their circle looking in (the pond, the golden cottonwood and
- *  the far bank behind them), a touch behind the midpoint so the lead bird and its partner both sit large in the frame */
-export function eagleCamPose(mid: EV3, yaw: number, center: { x: number; z: number }, ground: (x: number, z: number) => number, t: number): CamPose {
+/** the tracking shot: just behind and beside the trailing bird at the pair's altitude, looking along their line as they glide in toward
+ *  their golden cottonwood (the tree, the mirror pond and the Bitterroots ahead of them in the frame); the near bird fills ~20 % of the frame */
+export function eagleCamPose(lead: EV3, trail: EV3, yaw: number, center: { x: number; z: number }, ground: (x: number, z: number) => number, t: number): CamPose {
   const fx = Math.cos(yaw), fz = Math.sin(yaw);
-  // outward = perpendicular to the heading, on the side away from the circle centre
-  let ox = -fz, oz = fx;
-  if (ox * (mid.x - center.x) + oz * (mid.z - center.z) < 0) { ox = -ox; oz = -oz; }
-  const back = t * 0.3 - 0.4; // drifts slowly back over the shot (parallax on the tree and the pond)
-  const pos = { x: mid.x + ox * ECAM.dist - fx * back, y: mid.y + 0.8, z: mid.z + oz * ECAM.dist - fz * back };
+  let ix = -fz, iz = fx; // toward the inside of their circle
+  if (ix * (center.x - trail.x) + iz * (center.z - trail.z) < 0) { ix = -ix; iz = -iz; }
+  const back = ECAM.dist - t * 0.25, side = 4.2 + t * 0.15; // eases in a little closer over the shot
+  const pos = { x: trail.x - fx * back + ix * side, y: (lead.y + trail.y) / 2 + 1.0, z: trail.z - fz * back + iz * side };
   pos.y = Math.max(pos.y, ground(pos.x, pos.z) + ECAM.minAgl);
-  const look = { x: mid.x + fx * 0.5, y: mid.y - 0.6, z: mid.z + fz * 1.5 };
+  const look = { x: (lead.x + trail.x) / 2 + fx * 3, y: (lead.y + trail.y) / 2 - 1.2, z: (lead.z + trail.z) / 2 + fz * 3 };
   return { pos, look };
 }
 
