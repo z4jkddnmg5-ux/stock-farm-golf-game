@@ -50,6 +50,8 @@ export interface EagleSite {
   center: { x: number; z: number }; radius: number; alt: number;
   ground(x: number, z: number): number;
   trees: Tree[];
+  /** unit vector (x, z) from the tree toward the user's photo spot on the green-side bank: the pair glides home from this side, over the pond */
+  approach: { x: number; z: number };
 }
 export const EAGLE = {
   span: 2.0, // m wingspan
@@ -61,6 +63,9 @@ export const EAGLE = {
   minAgl: 6, // m above the ground anywhere away from the tree
   treeClear: 2.5, // m above any other crown they pass over
 } as const;
+
+/** the user's photo spot: the green-side bank of the pond, looking across it at the cottonwood (game x, z) */
+export const PHOTO_SPOT = { x: -3.3, z: -415.0 } as const;
 
 /** The real site on hole 8 (null on every other hole). */
 export function eagleSite(course: Course): EagleSite | null {
@@ -80,6 +85,7 @@ export function eagleSite(course: Course): EagleSite | null {
     center, radius: 30, alt: Math.max(water + 27, top + 12),
     ground: (x, z) => course.heightAt(x, z),
     trees: course.trees,
+    approach: (() => { const ax = PHOTO_SPOT.x - t.x, az = PHOTO_SPOT.z - t.z, al = Math.hypot(ax, az) || 1; return { x: ax / al, z: az / al }; })(),
   };
 }
 
@@ -123,12 +129,15 @@ export class EagleCycle {
     const out = { x: C.x - P0.x, z: C.z - P0.z }; const ol = Math.hypot(out.x, out.z) || 1; out.x /= ol; out.z /= ol;
     const R0 = site.radius;
     const circ = (th: number): EV3 => ({ x: C.x + Math.cos(th) * (R + 2.5 * Math.sin(th * 2 + 0.7)), y: alt + 3 * Math.sin(th * 1.5 + 0.4), z: C.z + Math.sin(th) * (R + 2.5 * Math.sin(th * 2 + 0.7)) });
+    const circ0 = (th: number): EV3 => ({ x: C.x + Math.cos(th) * (R0 + 2.5 * Math.sin(th * 2 + 0.7)), y: 0, z: C.z + Math.sin(th) * (R0 + 2.5 * Math.sin(th * 2 + 0.7)) });
+    const tan0 = (th: number) => { const a = circ0(th - 0.01), b = circ0(th + 0.01); const l = Math.hypot(b.x - a.x, b.z - a.z) || 1; return { x: (b.x - a.x) / l, z: (b.z - a.z) / l }; };
     const tan = (th: number) => { const a = circ(th - 0.01), b = circ(th + 0.01); const l = Math.hypot(b.x - a.x, b.z - a.z) || 1; return { x: (b.x - a.x) / l, z: (b.z - a.z) / l }; };
     // entry: where the circle carries on the take-off line; exit (after the laps): where it heads back to the tree
     let thE = 0, best = -Infinity;
     for (let k = 0; k < 360; k++) { const th = (k / 360) * Math.PI * 2, p = circ(th), tg = tan(th), d = Math.hypot(p.x - P0.x, p.z - P0.z); const sc = tg.x * out.x + tg.z * out.z - Math.abs(d - 34) / 40; if (sc > best) { best = sc; thE = th; } }
+    // exit: on the lead's circle (both birds leave it at the same angle), home over the pond from the green side
     let thX = thE + EAGLE.laps * Math.PI * 2; best = -Infinity; let ext = 0;
-    for (let k = 0; k < 360; k++) { const th = thE + EAGLE.laps * Math.PI * 2 + (k / 360) * Math.PI * 2, p = circ(th), tg = tan(th); const bx = P0.x - p.x, bz = P0.z - p.z, bl = Math.hypot(bx, bz) || 1; const sc = (tg.x * bx + tg.z * bz) / bl - Math.abs(bl - 40) / 45; if (sc > best) { best = sc; ext = th; } }
+    for (let k = 0; k < 360; k++) { const th = thE + EAGLE.laps * Math.PI * 2 + (k / 360) * Math.PI * 2, p = circ0(th), tg = tan0(th); const bx = P0.x - p.x, bz = P0.z - p.z, bl = Math.hypot(bx, bz) || 1; const ap = ((p.x - P0.x) * site.approach.x + (p.z - P0.z) * site.approach.z) / bl; const sc = 0.35 * (tg.x * bx + tg.z * bz) / bl - Math.abs(bl - 52) / 45 + 2.5 * ap; if (sc > best) { best = sc; ext = th; } } // home over the pond from the green side (the photo's line), a long straight glide
     thX = ext;
     const E = circ(thE), tE = tan(thE), X = circ(thX), tX = tan(thX);
     const take = bez(P, { x: P.x + out.x * 7, y: P.y - 2.2, z: P.z + out.z * 7 }, { x: E.x - tE.x * 16, y: E.y - 4, z: E.z - tE.z * 16 }, E);
@@ -136,7 +145,7 @@ export class EagleCycle {
     for (let i = 0; i <= N; i++) lapPts.push(circ(thE + ((thX - thE) * i) / N));
     const soar = seg(lapPts);
     const back = { x: P.x - X.x, z: P.z - X.z }; const bl = Math.hypot(back.x, back.z) || 1; back.x /= bl; back.z /= bl;
-    const land = bez(X, { x: X.x + tX.x * 16, y: X.y - 2, z: X.z + tX.z * 16 }, { x: P.x - back.x * 9, y: P.y + 4.5, z: P.z - back.z * 9 }, P);
+    const land = bez(X, { x: X.x + tX.x * 12, y: X.y - 2, z: X.z + tX.z * 12 }, { x: P.x - back.x * 16, y: P.y + 4.0, z: P.z - back.z * 16 }, P);
     // speed profiles -> time tables
     const timeOf = (s: Seg, v: (u: number) => number) => { const K = 400, ts = [0]; for (let k = 1; k <= K; k++) { const u0 = (k - 1) / K, u1 = k / K; ts.push(ts[k - 1]! + (s.len / K) / ((v(u0) + v(u1)) / 2)); } return ts; };
     const vTake = (u: number) => lerp(2.2, EAGLE.soarSpeed, sstep(0, 0.7, u));

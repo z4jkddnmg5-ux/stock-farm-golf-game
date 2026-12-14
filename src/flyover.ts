@@ -331,7 +331,7 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
     // sits behind them in the frame (background, never foreground)
     if (beat && c.beat) {
       const b = beat, c0 = b.clock0, bt = c.beat.tree;
-      let best = c0, bs = -Infinity;
+      let best = c0, bs = -Infinity; const cands: { c: number; sc: number }[] = [];
       for (let dc = -30; dc <= 30; dc += 0.25) {
         let sc = 0;
         for (let t = b.tC - 1.7; t <= b.tC + 1.7 + 1e-9; t += 0.2) {
@@ -344,9 +344,20 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
           const px = pin.x - q.x, pz = pin.z - q.z;
           if ((ex * px + ez * pz) / ((Math.hypot(ex, ez) || 1) * (Math.hypot(px, pz) || 1)) < 0.15) sc -= 5; // keep looking down the hole, never back
         }
+        cands.push({ c: c0 + dc, sc });
         if (sc > bs + 1e-9) { bs = sc; best = c0 + dc; }
       }
+      // the best one whose actual pass (lift + look blend included) keeps looking down the hole the whole way: never back at the tee
+      cands.sort((u, v) => v.sc - u.sc);
       b.clock0 = best;
+      for (const cd of cands) {
+        b.clock0 = cd.c; let ok = true;
+        for (let t = Math.max(0, b.tC - b.dur / 2 - 1); t <= Math.min(flyDur, b.tC + b.dur / 2 + 1) && ok; t += 0.1) {
+          const f = sample(t), fx = f.look.x - f.pos.x, fz = f.look.z - f.pos.z, px = pin.x - f.pos.x, pz = pin.z - f.pos.z;
+          if ((fx * px + fz * pz) / ((Math.hypot(fx, fz) || 1) * (Math.hypot(px, pz) || 1)) < 0.1) ok = false;
+        }
+        if (ok) break;
+      }
     }
     return { flyDur, total: flyDur + FLY.hold + FLY.fadeOut + FLY.fadeIn, xs, ys, zs, gy, ly: ly2, len, camEnd, sample, beat, report: { back, agl0, endD, endLat, endPitch, canopyStart: 0, canopyEnd: 0, pinBelowAxis: ((pinPitch - aimPitch) * 180) / Math.PI, valleyEnd: 0 } };
   };

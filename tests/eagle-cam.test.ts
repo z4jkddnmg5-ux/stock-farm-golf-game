@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { Course, SharedTerrain, type HoleData, type SharedData } from "../src/course";
 import { EaglePair, eagleSite } from "../src/eagles";
-import { ECAM, EagleCamLog, EagleCamRun, eagleCamPose, project, pickEagleCamClock, treeInView, type CamPose } from "../src/eagle-cam";
+import { ECAM, EagleCamLog, EagleCamRun, crownMid, eagleCamPose, project, pickEagleCamClock, treeInView, type CamPose } from "../src/eagle-cam";
 
 const load = <T>(p: string) => JSON.parse(readFileSync(new URL("../public/" + p, import.meta.url), "utf8")) as T;
 const manifest = load<{ holes: { data: string }[]; shared: string }>("course-manifest.json");
@@ -69,54 +69,51 @@ describe("eagle cam pose on the real hole 8 flight", () => {
   const site = eagleSite(c8)!, pair = new EaglePair(site), b = pair.birds[0];
   const SPAN = 2.0; // m, a bald eagle's wingspan
   const gr = (x: number, z: number) => c8.heightAt(x, z);
-  it("portrait phones: the lead bird large, its partner in frame behind it", () => {
-    for (let c = b.tSoar + 2; c < b.tLand - 6; c += 1) {
-      if (!pair.soaring(c) || !pair.soaring(c + ECAM.track)) continue;
-      for (let t = 0; t <= ECAM.track; t += 0.5) {
-        const A = pair.state(0, c + t).pos, B = pair.state(1, c + t).pos, p = eagleCamPose(A, B, pair.yaw(c + t), site.center, gr, t, true);
-        const a = project(p, A, 62, 0.46)!, q = project(p, B, 62, 0.46);
-        expect(Math.abs(a.x)).toBeLessThan(0.5); expect(a.d).toBeGreaterThan(2.5); expect(a.d).toBeLessThan(7);
-        expect(p.pos.y - gr(p.pos.x, p.pos.z)).toBeGreaterThanOrEqual(ECAM.minAgl - 1e-6);
-        if (q) expect(q.d).toBeGreaterThan(a.d);
-        expect(c8.inBounds(p.pos.x, p.pos.z)).toBe(true);
-        for (const tr of site.trees) if (Math.hypot(tr.x - p.pos.x, tr.z - p.pos.z) < tr.r + 1) expect(p.pos.y).toBeGreaterThan(tr.y0 + tr.h + 1);
-      }
-    }
-  });
-  for (const portrait of [false, true]) it((portrait ? "portrait" : "landscape") + ": the chosen cut-in keeps the cottonwood behind the birds or out of shot, never a foreground blob", () => {
+  const H = crownMid(site.tree), water = c8.heightAt(site.center.x, site.center.z);
+  for (const portrait of [false, true]) it((portrait ? "portrait" : "landscape") + ": the chosen shot is the pair flying home over the pond, the crown beyond them mid-frame (never foreground), both wings readable, peaks in shot", () => {
+    const fov = portrait ? ECAM.fovP : ECAM.fov, asp = portrait ? 0.46 : 16 / 9, tv = Math.tan((fov * Math.PI) / 360);
     const c = pickEagleCamClock(pair, site.tree, site.center, gr, portrait);
-    let bad = 0, inShot = 0;
-    for (let t = 0; t <= ECAM.track; t += 0.25) {
-      expect(pair.soaring(c + t)).toBe(true);
-      const A = pair.state(0, c + t).pos, B = pair.state(1, c + t).pos, p = eagleCamPose(A, B, pair.yaw(c + t), site.center, gr, t, portrait);
-      const v = treeInView(p, site.tree, portrait ? 62 : 50, portrait ? 0.46 : 16 / 9);
-      if (v !== "out") inShot++; if (v === "fg") bad++;
-      for (const q of [A, B]) { const w = project(p, q, portrait ? 62 : 50, portrait ? 0.46 : 16 / 9); if (q === (portrait ? A : B)) { expect(w).not.toBeNull(); expect(Math.abs(w!.x)).toBeLessThan(0.9); } }
+    let n = 0, bg = 0, mid = 0, home = 0, gliding = 0, pond = 0, leadIn = 0; let prev: CamPose | null = null;
+    for (let t = 0; t <= ECAM.track + 1e-9; t += 1 / 30) {
+      const sA = pair.state(0, c + t), sB = pair.state(1, c + t), p = eagleCamPose(sA.pos, sB.pos, pair.yaw(c + t), site.center, gr, t, portrait, H);
+      n++;
+      expect(["soar", "land"]).toContain(sA.mode); expect(["soar", "land"]).toContain(sB.mode);
+      if (prev) expect(Math.hypot(p.pos.x - prev.pos.x, p.pos.y - prev.pos.y, p.pos.z - prev.pos.z)).toBeLessThan(0.6); // smooth: never a jump / flip
+      prev = p;
+      const v = treeInView(p, site.tree, fov, asp);
+      expect(v).not.toBe("fg"); // portrait: hard-rejected; landscape: never either
+      if (v === "bg") bg++;
+      const pc = project(p, H, fov, asp); if (pc && Math.abs(pc.x) < 0.75 && pc.y > -0.55 && pc.y < 0.65) mid++;
+      const nb = project(p, sB.pos, fov, asp)!;
+      expect(nb).not.toBeNull(); expect(Math.abs(nb.x)).toBeLessThan(0.8); expect(Math.abs(nb.y)).toBeLessThan(0.8);
+      const frac = SPAN / (2 * nb.d * tv * asp);
+      if (portrait) { expect(frac).toBeGreaterThan(0.35); expect(frac).toBeLessThan(0.75); } else { expect(frac).toBeGreaterThan(0.18); expect(frac).toBeLessThan(0.36); }
+      const la = project(p, sA.pos, fov, asp); if (la && Math.abs(la.x) < 0.9 && Math.abs(la.y) < 0.9) leadIn++;
+      // both wings in planform: the lens well above the near bird's wing plane (its glide pitch included)
+      const el = Math.atan2(p.pos.y - sB.pos.y, Math.hypot(p.pos.x - sB.pos.x, p.pos.z - sB.pos.z)) + sB.pitch;
+      expect(el * 180 / Math.PI).toBeGreaterThan(20);
+      // the horizon (the Bitterroots) in the top of the frame
+      const fh = Math.hypot(p.look.x - p.pos.x, p.look.z - p.pos.z); expect(Math.atan2(p.look.y - p.pos.y, fh) * 180 / Math.PI).toBeGreaterThan(-ECAM.maxDown - 1e-6);
+      const dx = H.x - sA.pos.x, dz = H.z - sA.pos.z; if ((Math.cos(sA.yaw) * dx + Math.sin(sA.yaw) * dz) / (Math.hypot(dx, dz) || 1) > 0.6) home++;
+      if (sA.mode === "land") gliding++;
+      const mx = (p.pos.x + H.x) / 2, mz = (p.pos.z + H.z) / 2; if (gr(mx, mz) < water + 0.5) pond++;
+      expect(c8.inBounds(p.pos.x, p.pos.z)).toBe(true);
+      expect(p.pos.y - gr(p.pos.x, p.pos.z)).toBeGreaterThanOrEqual(ECAM.minAgl - 1e-6);
+      for (const tr of site.trees) if (Math.hypot(tr.x - p.pos.x, tr.z - p.pos.z) < tr.r + 1) expect(p.pos.y).toBeGreaterThan(tr.y0 + tr.h + 1);
+      for (let k = 1; k < 10; k++) { const u = k / 10; const x = p.pos.x + (sB.pos.x - p.pos.x) * u, y = p.pos.y + (sB.pos.y - p.pos.y) * u, z = p.pos.z + (sB.pos.z - p.pos.z) * u; expect(y).toBeGreaterThan(gr(x, z)); }
     }
-    expect(bad).toBe(0);
-    console.log((portrait ? "portrait" : "landscape") + " cut-in", c.toFixed(2), "tree in shot", inShot, "frames");
+    expect(bg / n).toBeGreaterThan(0.95); // the crown behind them the whole shot
+    expect(mid / n).toBeGreaterThan(0.9); // ...mid-frame
+    expect(home / n).toBeGreaterThan(0.7); // the lead heading for the tree
+    expect(gliding / n).toBeGreaterThan(0.6); // on the glide home
+    expect(pond / n).toBeGreaterThan(0.6); // the pond between the lens and the tree
+    expect(leadIn / n).toBeGreaterThan(0.7); // its partner in shot ahead of it
+    console.log((portrait ? "portrait" : "landscape") + " cut-in", c.toFixed(2));
   });
-  
   it("the cut-in moment has the pair gliding in toward their tree", () => {
     const c = pair.clockApproaching({ x: site.tree.x, z: site.tree.z });
     expect(pair.soaring(c)).toBe(true);
     const m = pair.centroid(c), y = pair.yaw(c), d = Math.hypot(site.tree.x - m.x, site.tree.z - m.z);
     expect((Math.cos(y) * (site.tree.x - m.x) + Math.sin(y) * (site.tree.z - m.z)) / d).toBeGreaterThan(0.8);
-  });
-  it("a close shot of the gliding pair: clear of the ground and every crown, both birds in frame, sight line over the terrain", () => {
-    for (let c = b.tSoar + 2; c < b.tLand - 6; c += 0.5) {
-      if (!pair.soaring(c)) continue;
-      for (let t = 0; t <= ECAM.track; t += 0.5) {
-        const mid = pair.state(1, c + t).pos, p = eagleCamPose(pair.state(0, c + t).pos, mid, pair.yaw(c + t), site.center, (x, z) => c8.heightAt(x, z), t);
-        expect(c8.inBounds(p.pos.x, p.pos.z)).toBe(true);
-        expect(p.pos.y - c8.heightAt(p.pos.x, p.pos.z)).toBeGreaterThanOrEqual(ECAM.minAgl - 1e-6);
-        for (const tr of site.trees) if (Math.hypot(tr.x - p.pos.x, tr.z - p.pos.z) < tr.r + 1) expect(p.pos.y).toBeGreaterThan(tr.y0 + tr.h + 1);
-        const d = Math.hypot(mid.x - p.pos.x, mid.y - p.pos.y, mid.z - p.pos.z); const frac = SPAN / (2 * d * Math.tan(25 * Math.PI / 180) * 16 / 9); expect(frac).toBeGreaterThan(0.18); expect(frac).toBeLessThan(0.36); // the near bird ~20-30 % of a landscape frame
-        for (let k = 1; k < 10; k++) { const u = k / 10; const x = p.pos.x + (mid.x - p.pos.x) * u, y = p.pos.y + (mid.y - p.pos.y) * u, z = p.pos.z + (mid.z - p.pos.z) * u; expect(y).toBeGreaterThan(c8.heightAt(x, z)); }
-        const fx = p.look.x - p.pos.x, fy = p.look.y - p.pos.y, fz = p.look.z - p.pos.z;
-        for (const i of [0, 1] as const) { const e = b.position(0) && pair.birds[i].position(pair.tOf(i, c + t)); const ex = e.x - p.pos.x, ey = e.y - p.pos.y, ez = e.z - p.pos.z;
-          const ang = Math.acos((fx * ex + fy * ey + fz * ez) / (Math.hypot(fx, fy, fz) * Math.hypot(ex, ey, ez))) * 180 / Math.PI; expect(ang).toBeLessThan(36); } // both birds inside the 50 deg landscape frame (half-width ~39 deg) // inside the 50 deg landscape frame with room to spare
-      }
-    }
   });
 });

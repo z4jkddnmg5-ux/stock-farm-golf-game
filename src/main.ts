@@ -14,7 +14,7 @@ import { ReplayUi } from "./replay-ui";
 import { ClubPicker, bagFor } from "./club-picker";
 import { FlyoverUi } from "./flyover-ui";
 import { FlyoverLog, FlyoverRun, buildFlyPath, flyInputFor, loadFlyoverPref } from "./flyover";
-import { ECAM, EagleCamLog, EagleCamRun, eagleCamPose, pickEagleCamClock } from "./eagle-cam";
+import { ECAM, EagleCamLog, EagleCamRun, crownMid, eagleCamPose, pickEagleCamClock } from "./eagle-cam";
 import { EagleCamUi } from "./eagle-cam-ui";
 import { ReplayClock, StateGuard, freezeRecord, isGreatShot, type ShotRecord } from "./replay";
 import { Golfer, clubCategory, thirdPersonCam, straightOnDir, frameUse } from "./golfer";
@@ -1356,7 +1356,8 @@ function startEagleCam(): void {
   void tree;
   const ground = (x: number, z: number) => course.inBounds(x, z) ? course.heightAt(x, z) : course.midAt(x, z);
   const portrait = world.camera.aspect < 0.8; // phones held upright: frame the lead bird, its partner soft behind
-  const run = new EagleCamRun((t) => eagleCamPose(e.pair.state(0).pos, e.pair.state(1).pos, e.pair.yaw(), site.center, ground, t, portrait));
+  const home = crownMid(site.tree);
+  const run = new EagleCamRun((t) => eagleCamPose(e.pair.state(0).pos, e.pair.state(1).pos, e.pair.yaw(), site.center, ground, t, portrait, home));
   const clock = pickEagleCamClock(e.pair, site.tree, site.center, ground, portrait);
   eagle = { run, saved: world.cameraState(), moved: false, clock };
   mode = "eagle";
@@ -1371,6 +1372,7 @@ function eagleTick(dt: number): void {
     // under the dark layer: the pair is put on its lazy circle just off the tree (they are always somewhere on it), then the lens joins them
     const s = e.pair.site;
     e.pair.clock = eagle.clock; void s;
+    world.camera.fov = world.camera.aspect < 0.8 ? ECAM.fovP : ECAM.fov; world.camera.updateProjectionMatrix(); // restored with the saved camera
     world.showPreview(null, null, 3); world.showPuttDots(null);
     eagle.moved = true;
   }
