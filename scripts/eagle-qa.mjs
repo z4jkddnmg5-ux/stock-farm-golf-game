@@ -32,7 +32,7 @@ await warm(+(process.env.WARM || 70)); // mountains surface out of the haze over
 for (const p of plan) {
   if (p === "photo" || p === "perch") {
     await G((perch) => {
-      const w = window.__golf.world, e = w.eagles; w.eaglesRun = false;
+      const w = window.__golf.world, e = w.eagles; w.eaglesRun = false; window.__qaFov = w.camera.fov;
       if (e) e.pair.clock = 5; // perched (the photo: two small dark shapes at the top of the tree)
       // the user's spot: the green-side bank of the pond (last dry ground on the line green -> tree), phone-camera eye height and lens
       const c = window.__golf.course, x = -3.3, z = -415.0, y = c.heightAt(x, z) + 1.6;
@@ -40,9 +40,10 @@ for (const p of plan) {
       w.camera.fov = 62; w.camera.updateProjectionMatrix();
       w.showPreview(null, null);
       w.setCamera(new V(x, y, z), new V(-10.9, c.heightAt(-10.9, -328.3) + 6.5, -328.3), true);
-      for (const id of ["hud", "controls"]) document.getElementById(id)?.style.setProperty("visibility", "hidden");
+      for (const id of ["hud", "controls", "side"]) document.getElementById(id)?.style.setProperty("visibility", "hidden");
     }, p === "photo");
     await snap(p === "photo" ? "photo-view" : "photo-view-perched");
+    await G(() => { const w = window.__golf.world; w.eaglesRun = true; w.camera.fov = window.__qaFov || 50; w.camera.updateProjectionMatrix(); for (const id of ["hud", "controls", "side"]) document.getElementById(id)?.style.removeProperty("visibility"); }); // back to the game state
   } else if (p === "close") {
     await G(() => {
       const w = window.__golf.world, e = w.eagles; w.eaglesRun = false;
@@ -56,6 +57,10 @@ for (const p of plan) {
     console.log("dbg", JSON.stringify(await G(() => { const w = window.__golf.world, e = w.eagles, cam = w.camera; cam.updateMatrixWorld();
       return e.models.map((m) => { const v = m.root.position.clone(); const n = v.clone().project(cam); const wp = new v.constructor(); m.root.getWorldPosition(wp); let meshes = 0, vis = 0; m.root.traverse((o) => { if (o.isMesh) { meshes++; let ok = true; let q = o; while (q) { if (!q.visible) ok = false; q = q.parent; } if (ok) vis++; } });
         return { wp: wp.toArray().map((x) => +x.toFixed(1)), meshes, vis, near: cam.near, far: cam.far, layers: m.root.children[0].layers.mask, camLayers: cam.layers.mask, scale: m.root.scale.toArray(), p: v.toArray().map((x) => +x.toFixed(1)), visRoot: m.root.visible, parentVis: m.root.parent && m.root.parent.visible, ndc: n.toArray().map((x) => +x.toFixed(2)), inScene: !!m.root.parent }; }).concat([{ cam: cam.position.toArray().map((x) => +x.toFixed(1)), c: e.pair.centroid() }]); })));
+  } else if (p === "leafdbg") {
+    console.log("leafdbg", JSON.stringify(await G(() => { const out = []; window.__golf.world.scene.traverse((o) => { if (o.name === "deciduous") o.children.forEach((ch) => { const m = new ch.matrix.constructor(); let s = null; if (ch.isInstancedMesh) { ch.getMatrixAt(0, m); s = m.elements.slice(0, 3).map((x) => +x.toFixed(2)); } out.push({ type: ch.type, count: ch.count, vis: ch.visible, s, col: ch.instanceColor ? Array.from(ch.instanceColor.array.slice(0, 3)).map((x) => +x.toFixed(2)) : null, bs: ch.boundingSphere ? [ch.boundingSphere.radius] : null, layers: ch.layers.mask }); }); });
+      const btn = [...document.querySelectorAll("button")].find((b) => /MULLIGAN/i.test(b.textContent || "")); let ids = []; for (let e = btn; e; e = e.parentElement) ids.push(e.id || e.className);
+      return { out, ids }; })));
   } else if (p === "skipfly") {
     await G(() => { window.__fly.skip(); window.__fly.advance(1.2); });
     console.log("after skip", JSON.stringify(await G(() => ({ mode: window.__golf.mode, fly: window.__fly.phase }))));
