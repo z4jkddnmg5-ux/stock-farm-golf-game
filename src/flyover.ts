@@ -146,6 +146,9 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
     if (crowd < bestCrowd) { bestCrowd = crowd; back = bk; }
     if (crowd === 0) break;
   }
+  // still pines around the start (a tee cut into the woods): open from above their crowns instead of beside them
+  let crownTop = -Infinity;
+  { const sx = tee.x - dx * back, sz = tee.z - dz * back; for (const t of c.trees) if (Math.hypot(t.x - sx, t.z - sz) < t.r + 20) crownTop = Math.max(crownTop, t.y0 + t.h); }
   line.unshift({ x: tee.x - dx * back, z: tee.z - dz * back });
   // dense, smoothed horizontal line (moving average, window shrinking to 0 at both ends so the start and the pin stay put)
   const raw = resample(line, FLY.step);
@@ -181,9 +184,10 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
   }
   const gs = envelope(gy, 15);
   const des = new Float64Array(n);
+  const agl0 = clamp(Math.max(FLY.startAgl, crownTop + 9 - gs[0]!), FLY.startAgl, 40);
   for (let i = 0; i < n; i++) {
     const u = s[i]! / Math.max(1, camEnd);
-    const agl = FLY.startAgl + (cruise - FLY.startAgl) * smooth01(0.0, 0.32, u) - (cruise - FLY.endAgl) * smooth01(0.62, 1.0, u);
+    const agl = agl0 + (cruise - agl0) * smooth01(0.0, 0.32, u) - (cruise - FLY.endAgl) * smooth01(0.62, 1.0, u);
     des[i] = Math.max(gs[i]! + agl, req[i]!);
   }
   const ys = envelope(envelope(des, 12), 8);
