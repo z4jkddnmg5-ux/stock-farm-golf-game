@@ -245,7 +245,7 @@ function contactTexture(): THREE.Texture {
   contactTex = t; return t;
 }
 
-export interface VegChunk { mesh: THREE.Object3D; kind: number; cx: number; cz: number; r: number; maxDist: number; hero?: THREE.Object3D[] }
+export interface VegChunk { mesh: THREE.Object3D; kind: number; cx: number; cz: number; r: number; maxDist: number; hero?: THREE.Object3D[]; items: VegInstance[] }
 const MAX_DIST = [560, 560, 640, 300];
 const TINTS: [number, number, number][][] = [
   [[1.04, 1.0, 0.84], [1.1, 1.03, 0.8], [0.98, 1.0, 0.86]],      // sage: neutral / sun-warmed / cool silver (offsets the blue sky fill)
@@ -255,7 +255,7 @@ const TINTS: [number, number, number][][] = [
 ];
 
 /** Build every instanced chunk for the current hole into group; returns chunks for distance LOD. */
-export function buildVegetation(course: Course, group: THREE.Group, mat: THREE.Material, castShadow: boolean): { chunks: VegChunk[]; counts: number[] } {
+export function buildVegetation(course: Course, group: THREE.Group, mat: THREE.Material, castShadow: boolean): { chunks: VegChunk[]; counts: number[]; decals: { mesh: THREE.InstancedMesh; items: VegInstance[] } | null } {
   const d = course.data;
   const plan = planVegetation({ surface: d.surface, classes: course.classes, trees: course.trees.filter((t) => course.inBounds(t.x, t.z)), greenRing: d.green.ring, seed: d.hole * 1009 });
   const geos = ([0, 1, 2, 3] as VegKind[]).map(vegGeometry);
@@ -269,6 +269,7 @@ export function buildVegetation(course: Course, group: THREE.Group, mat: THREE.M
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0), nv = new THREE.Vector3();
   const qa = new THREE.Quaternion();
   const decals: VegInstance[] = [];
+  let decalMesh: { mesh: THREE.InstancedMesh; items: VegInstance[] } | null = null;
   for (const [key, list] of buckets) {
     const kind = Number(key.split(":")[0]) as VegKind;
     const im = new THREE.InstancedMesh(geos[kind]!, mat, list.length);
@@ -295,7 +296,7 @@ export function buildVegetation(course: Course, group: THREE.Group, mat: THREE.M
     im.castShadow = castShadow && kind !== 3;
     im.receiveShadow = true;
     group.add(im);
-    chunks.push({ mesh: im, kind, cx: sx / list.length, cz: sz / list.length, r: CH, maxDist: MAX_DIST[kind]! });
+    chunks.push({ mesh: im, kind, cx: sx / list.length, cz: sz / list.length, r: CH, maxDist: MAX_DIST[kind]!, items: list });
   }
   for (const g of geos) if (!plan.counts[geos.indexOf(g)]) g.dispose();
   if (decals.length) {
@@ -310,6 +311,7 @@ export function buildVegetation(course: Course, group: THREE.Group, mat: THREE.M
     di.renderOrder = 1;
     di.computeBoundingSphere();
     group.add(di);
+    decalMesh = { mesh: di, items: decals };
   }
-  return { chunks, counts: plan.counts };
+  return { chunks, counts: plan.counts, decals: decalMesh };
 }

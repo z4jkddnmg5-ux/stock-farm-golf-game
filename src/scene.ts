@@ -905,7 +905,48 @@ export class World {
     atlas.generateMipmaps = true; atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter;
     const mat = vegMaterial(atlas, this.treeTime, this.vegWind);
     const v = buildVegetation(this.course, this.hole, mat, true);
-    this.vegChunks = v.chunks; this.vegCounts = v.counts;
+    this.vegChunks = v.chunks; this.vegCounts = v.counts; this.vegDecals = v.decals;
+    this.vegHidden = []; this.vegBase.clear(); this.vegLast = null;
+  }
+  private vegDecals: { mesh: THREE.InstancedMesh; items: { kind: number; x: number; z: number; w: number }[] } | null = null;
+  private vegHidden: { mesh: THREE.InstancedMesh; idx: number[] }[] = [];
+  private vegBase = new Map<THREE.InstancedMesh, Float32Array>();
+  private vegLast: [number, number, number, number] | null = null;
+  private vegRestore(): void {
+    for (const h of this.vegHidden) {
+      const base = this.vegBase.get(h.mesh); if (!base) continue;
+      const arr = h.mesh.instanceMatrix.array as Float32Array;
+      for (const i of h.idx) for (let k = 0; k < 16; k++) arr[i * 16 + k] = base[i * 16 + k]!;
+      h.mesh.instanceMatrix.needsUpdate = true;
+    }
+    this.vegHidden = [];
+  }
+  /** Display-only: sage / scrub (and their contact shadows) standing in the narrow corridor from just behind the ball to ~55 m down the aim line are
+   *  hidden, so a bush never cuts through the aim arc the camera sees along it. Physics does not use vegetation. Restored on the next call. */
+  private clearVegAlongArc(ax: number, az: number, bx: number, bz: number): void {
+    this.vegLast = [ax, az, bx, bz];
+    this.vegRestore();
+    const l = Math.hypot(bx - ax, bz - az) || 1, dx = (bx - ax) / l, dz = (bz - az) / l, reach = Math.min(l, 55);
+    const hide = (mesh: THREE.InstancedMesh, items: { kind: number; x: number; z: number; w: number }[]): void => {
+      const idx: number[] = [];
+      items.forEach((it, i) => {
+        if (it.kind > 2) return;
+        const rx = it.x - ax, rz = it.z - az, along = rx * dx + rz * dz;
+        if (along < -5.5 || along > reach) return;
+        if (Math.abs(-rx * dz + rz * dx) < 1.4 + 0.6 * it.w) idx.push(i);
+      });
+      if (!idx.length) return;
+      if (!this.vegBase.has(mesh)) this.vegBase.set(mesh, (mesh.instanceMatrix.array as Float32Array).slice());
+      const arr = mesh.instanceMatrix.array as Float32Array;
+      for (const i of idx) for (let k = 0; k < 16; k++) arr[i * 16 + k] = 0;
+      mesh.instanceMatrix.needsUpdate = true;
+      this.vegHidden.push({ mesh, idx });
+    };
+    for (const ch of this.vegChunks) {
+      if (ch.kind > 2) continue;
+      for (const m of [ch.mesh, ...(ch.hero ?? [])]) if ((m as THREE.InstancedMesh).isInstancedMesh) hide(m as THREE.InstancedMesh, ch.items);
+    }
+    if (this.vegDecals) hide(this.vegDecals.mesh, this.vegDecals.items);
   }
   private gSdfTex: THREE.DataTexture | null = null;
   private gBox = new THREE.Vector4(0, 0, 1, 1);
@@ -1066,11 +1107,13 @@ export class World {
       const spots = boulderSpots(c.data.surface, c.classes, c.trees, 16, c.data.hole);
       for (const im of buildBoulders(lib, mats, spots, (x, z) => c.heightAt(x, z))) this.hole.add(im);
       // sculpted Big Sagebrush on the same real placements as the sage cards, swapped in by distance
+      const vl = this.vegLast; this.vegRestore(); // the sculpted sage copies the card matrices: build it from the untouched ones
       for (const ch of this.vegChunks) {
         if (ch.kind > 1 || !(ch.mesh as THREE.InstancedMesh).isInstancedMesh) continue;
         ch.hero = buildHeroSage(lib, mats, ch.mesh as THREE.InstancedMesh, TILE_FILL[ch.kind]!);
         for (const m of ch.hero) this.hole.add(m);
       }
+      if (vl) this.clearVegAlongArc(...vl);
       for (const m of this.teeMarkerGroups) {
         const a = teeMarker(lib, mats, m.color);
         a.position.copy(m.g.position); a.rotation.copy(m.g.rotation); a.rotateY(Math.PI / 2); // ridge runs across the line of play
@@ -1441,6 +1484,7 @@ export class World {
       }
       push(path[path.length - 1]!, 0.22);
     }
+    if (this.aimPts.length > 2) { const a0 = this.aimPts[0]!, a1 = this.aimPts[this.aimPts.length - 1]!; this.clearVegAlongArc(a0.x, a0.z, a1.x, a1.z); } else if (this.vegHidden.length) this.vegRestore();
     this.drawAimArc();
     this.aimRing = ringRadius;
     this.targetRing.visible = !!landing;
