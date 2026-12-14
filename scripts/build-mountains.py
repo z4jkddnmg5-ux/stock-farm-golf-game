@@ -191,14 +191,15 @@ if "--no-tex" not in sys.argv:
     cv2.imwrite("public/tex/mtn-near.webp", near, [cv2.IMWRITE_WEBP_QUALITY, 82])
     far = grade(en_image(FAR_HALF, FAR_PX, 12, "usgsimg"))
     cv2.imwrite("public/tex/mtn-far.webp", far, [cv2.IMWRITE_WEBP_QUALITY, 80])
+    cv2.imwrite("public/tex/mtn-far-2k.webp", cv2.resize(far, (2048, 2048), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_WEBP_QUALITY, 82])  # phones: 1/4 the GPU memory
 
 meta = {"note": "Polar terrain rings about (centre E/N, course aeqd metres). Heights: Int16 LE decimetres above z0 with earth curvature (k=0.13) applied about the centre; near ring then far ring, ring-major (ring k, azimuth i: angle i*2pi/n clockwise from north, E = cE + r sin, N = cN + r cos).",
         "sources": ["USGS 3DEP (NED) elevation via AWS Terrain Tiles (terrarium z12)", "USGS The National Map orthoimagery (USDA NAIP)"],
         "z0": Z0, "centre": [CE, CN], "bin": "terrain/mtn-ring.bin",
         "near": {"n": N1, "radii": [round(float(r), 2) for r in rad1]},
         "far": {"n": N2, "radii": [round(float(r), 2) for r in rad2]},
-        "texNear": {"path": "tex/mtn-near.webp", "half": NEAR_HALF}, "texFar": {"path": "tex/mtn-far.webp", "half": FAR_HALF},
+        "texNear": {"path": "tex/mtn-near.webp", "half": NEAR_HALF}, "texFar": {"path": "tex/mtn-far.webp", "half": FAR_HALF, "mobile": "tex/mtn-far-2k.webp"},
         "mid": [ME0, MN0, ME1, MN1]}
 json.dump(meta, open("public/terrain/mtn-ring.json", "w"), separators=(",", ":"))
-for p in ["public/terrain/mtn-ring.bin", "public/tex/mtn-near.webp", "public/tex/mtn-far.webp"]:
+for p in ["public/terrain/mtn-ring.bin", "public/tex/mtn-near.webp", "public/tex/mtn-far.webp", "public/tex/mtn-far-2k.webp"]:
     if os.path.exists(p): print(p, os.path.getsize(p) // 1024, "KB")

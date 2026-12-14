@@ -9,7 +9,7 @@ import { ATMOS_GLSL, SUN_DIR } from "./atmosphere";
 export interface MountainMeta {
   z0: number; centre: [number, number]; bin: string;
   near: { n: number; radii: number[] }; far: { n: number; radii: number[] };
-  texNear: { path: string; half: number }; texFar: { path: string; half: number };
+  texNear: { path: string; half: number }; texFar: { path: string; half: number; mobile?: string };
 }
 export interface HoleFrame { teeEN: [number, number]; fwd: [number, number]; zTee: number }
 
@@ -35,27 +35,36 @@ const FRAG = [
   "void main(){",
   " vec2 en = vec2(vLocal.x, -vLocal.z);", // metres E / N of the ring centre
   " float r = length(en);",
-  " vec3 aN = texture2D(tNear, en / (2.0 * uNearHalf) + 0.5).rgb;",
-  " vec3 aF = texture2D(tFar, en / (2.0 * uFarHalf) + 0.5).rgb;",
+  " vec3 aN = texture2D(tNear, en / (2.0 * uNearHalf) + 0.5, -0.5).rgb;",
+  " vec3 aF = texture2D(tFar, en / (2.0 * uFarHalf) + 0.5, -0.6).rgb;",
   " float wn = 1.0 - smoothstep(uNearHalf * 0.82, uNearHalf * 0.97, max(abs(en.x), abs(en.y)));",
   " vec3 alb = mix(aF, aN, wn);",
+  // crisp read: a touch more saturation + contrast on the photo (dark timber stays dark, granite stays bright)
+  " float l0 = dot(alb, vec3(0.3, 0.55, 0.15));",
+  " alb = max(mix(vec3(l0), alb, 1.15), 0.0);",
+  " alb = pow(alb, vec3(1.12)) * 1.12;",
+  // valley-floor micro detail where the 8 m photo would smear (fades out by ~5 km)
+  " vec3 vd = vWorld - cameraPosition;",
+  " float dd = length(vd);",
+  " float det = mn(en * 0.11) * 0.5 + mn(en * 0.37) * 0.3 + mn(en * 1.3) * 0.2;",
+  " alb *= mix(1.0, 0.84 + det * 0.32, 1.0 - smoothstep(1500.0, 5000.0, dd));",
   " vec3 n = normalize(vN);",
   // snow on the high Bitterroot granite: real height above sea level (curvature added back), patchy, only where it can lie
   " float asl = vLocal.y + uZ0 + r * r / (2.0 * 6371000.0) * 0.87;",
   " float sn = mn(en * 0.0016) * 0.6 + mn(en * 0.006) * 0.4;",
-  " float snow = smoothstep(uSnow - 80.0, uSnow + 240.0, asl + (sn - 0.5) * 360.0) * smoothstep(0.5, 0.8, n.y) * 0.92;",
+  " float snow = smoothstep(uSnow - 60.0, uSnow + 200.0, asl + (sn - 0.5) * 260.0) * smoothstep(0.55, 0.85, n.y);",
   " float lum = dot(alb, vec3(0.3, 0.55, 0.15));",
-  " snow *= clamp(0.55 + lum * 4.0, 0.0, 1.0);", // bright rock / talus first, dark timber last
+  " snow *= clamp((lum - 0.05) * 8.0, 0.0, 1.0);", // bright rock / talus first, dark timber last
   " alb = mix(alb, vec3(0.78, 0.8, 0.84), snow);",
   // light: the photo carries its own relief shading, so the sun term is kept soft (wrap) and the sky term carries the rest
-  " float ndl = max(dot(n, uSun) * 0.7 + 0.3, 0.0);",
+  " float ndl = max(dot(n, uSun) * 0.8 + 0.2, 0.0);",
   " vec3 amb = mix(uGndCol, uSkyCol, n.y * 0.5 + 0.5);",
   " vec3 c = alb * (amb + uSunCol * ndl);",
   // aerial perspective: clear dry air, a light blue veil by distance, thinner over the high peaks
   " vec3 ray = vWorld - cameraPosition; float d = length(ray); vec3 dir = ray / max(d, 1.0);",
   " float hk = mix(1.0, 0.62, smoothstep(0.0, 1600.0, vWorld.y));",
   " float f = uHazeMax * (1.0 - exp(-d * uHazeK)) * hk;",
-  " vec3 hz = mix(atmHaze(dir), ATM_MID, 0.55);",
+  " vec3 hz = mix(atmHaze(dir), ATM_MID, 0.6) * 0.9;",
   " c = mix(c, hz, f);",
   " gl_FragColor = vec4(c, 1.0);",
   " #include <tonemapping_fragment>",
@@ -79,17 +88,18 @@ export class Mountains {
         const buf = await (await fetch(base + meta.bin)).arrayBuffer();
         this.meta = meta;
         const h = new Int16Array(buf);
-        this.texPaths = [meta.texNear.path, meta.texFar.path];
-        const tN = onTex(meta.texNear.path), tF = onTex(meta.texFar.path);
-        for (const t of [tN, tF]) { t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; }
+        this.texPaths = [meta.texNear.path, mobile && meta.texFar.mobile ? meta.texFar.mobile : meta.texFar.path];
+        const farPath = mobile && meta.texFar.mobile ? meta.texFar.mobile : meta.texFar.path;
+        const tN = onTex(meta.texNear.path), tF = onTex(farPath);
+        for (const t of [tN, tF]) { t.anisotropy = 16; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; }
         this.mat = new THREE.ShaderMaterial({
           vertexShader: VERT, fragmentShader: FRAG, fog: false, depthTest: false, depthWrite: false,
           uniforms: {
             tNear: { value: tN }, tFar: { value: tF }, uNearHalf: { value: meta.texNear.half }, uFarHalf: { value: meta.texFar.half },
             uSun: { value: SUN_DIR.clone() }, uSunCol: { value: new THREE.Color("#ffeed4").multiplyScalar(0.88) },
             uSkyCol: { value: new THREE.Color("#c4d8f6").multiplyScalar(0.36) }, uGndCol: { value: new THREE.Color("#6b5d40").multiplyScalar(0.25) },
-            uZ0: { value: meta.z0 }, uSnow: { value: 2580 }, uCurv: { value: 0 },
-            uHazeK: { value: 1 / 30000 }, uHazeMax: { value: 0.58 },
+            uZ0: { value: meta.z0 }, uSnow: { value: 2720 }, uCurv: { value: 0 },
+            uHazeK: { value: 1 / 45000 }, uHazeMax: { value: 0.36 },
           },
         });
         const off = 0;
