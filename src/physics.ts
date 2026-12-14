@@ -125,6 +125,18 @@ export function launchState(input: LaunchInput) {
 export function simulateShot(course: CourseLike, start: V3, input: LaunchInput, opt: SimOptions = {}): ShotResult {
   const rand = rng(opt.seed ?? 7);
   const st = launchState(input);
+  if (input.lie === "bunker" && !st.rolling) {
+    // An explosion shot: the open face slides under the ball and the golfer sets up square to the lip face, so the ball comes out higher than the
+    // club's fairway launch (+4 deg) and follows the slope it sits on (an upslope toward the target adds most of its angle). A well-struck sand
+    // wedge therefore clears a normal greenside lip; only a face steeper than launch + ~18 deg still stops the ball.
+    const dd = aimDir(input.yaw);
+    let slope = 0;
+    for (const d of [0.25, 0.5, 0.8, 1.2]) slope = Math.max(slope, Math.atan2(course.heightAt(start.x + dd.x * d, start.z + dd.z * d) - start.y, d));
+    const extra = (4 + Math.min(18, (slope * 180 / Math.PI) * 0.9)) * Math.PI / 180;
+    const hs = Math.hypot(st.v.x, st.v.z) || 1, sv0 = Math.hypot(st.v.x, st.v.y, st.v.z);
+    const ang = Math.atan2(st.v.y, hs) + extra;
+    st.v.x *= (Math.cos(ang) * sv0) / hs; st.v.z *= (Math.cos(ang) * sv0) / hs; st.v.y = Math.sin(ang) * sv0;
+  }
   const dt = 1 / 240;
   const maxT = opt.maxTime ?? 40;
   const p = { ...start };
@@ -369,4 +381,18 @@ export function recommendPower(course: CourseLike, ball: V3, clubId: ClubId, yaw
     if (d < target) lo = mid; else hi = mid;
   }
   return (lo + hi) / 2;
+}
+
+/** From a bunker the recommended club must be able to get out: if the auto-picked club would die at the lip face (a long iron off a steep fairway-bunker
+ *  face), step up through the more lofted clubs (down to the sand wedge) to the first whose full swing carries clear of the lip. */
+export function clearLipClub(course: CourseLike, ball: V3, clubId: ClubId, yaw: number, lie: Surface): ClubId {
+  if (lie !== "bunker" || clubId === "P") return clubId;
+  const dist = Math.hypot(course.pin.x - ball.x, course.pin.z - ball.z);
+  const need = Math.min(8, dist * 0.4);
+  const from = CLUBS.findIndex((c) => c.id === clubId), to = CLUBS.findIndex((c) => c.id === "SW");
+  for (let i = Math.max(0, from); i <= to; i++) {
+    const r = simulateShot(course, ball, { club: CLUBS[i]!.id, power: 1, accuracy: 0, yaw, wind: { x: 0, z: 0 }, lie }, { stopAtLanding: true, noTrees: true, noCup: true });
+    if (r.carry >= need) return CLUBS[i]!.id;
+  }
+  return "SW";
 }

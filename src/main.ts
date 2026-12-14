@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { Course, SharedTerrain, type HoleData, type SharedData, type Surface, type V3 } from "./course";
 import { World } from "./scene";
 import { Sfx } from "./audio";
-import { CLUBS, YD, aimDir, autoSelectClub, club, recommendPower, simulateShot, yawTo, type ClubId, type CourseLike, type ShotResult } from "./physics";
+import { CLUBS, YD, aimDir, autoSelectClub, clearLipClub, club, recommendPower, simulateShot, yawTo, type ClubId, type CourseLike, type ShotResult } from "./physics";
 import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } from "./scoring";
 import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
 import { Golfer, clubCategory, thirdPersonCam } from "./golfer";
@@ -485,6 +485,7 @@ function prepareAim(snap = false): void {
   } else {
     clubId = autoSelectClub(d, lie, course.pin.y - ball.y);
     yaw = defaultYaw(d);
+    clubId = clearLipClub(course, ball, clubId, yaw, lie); // from sand: a club that actually clears the lip
   }
   world.inFlight = false;
   world.setBall(ball);
