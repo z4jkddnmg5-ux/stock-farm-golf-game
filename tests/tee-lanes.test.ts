@@ -6,6 +6,7 @@ import { simulateShot, yawTo, YD, club, autoSelectClub, type ClubId } from "../s
 // Course accuracy: every mapped tee pad (Copper / Gold / Silver, all 18 holes) must have a real, open line from the tee. Trees are the real
 // 3DEP lidar canopy, so a shot struck the way the game aims it by default (the club the caddie picks for the tee; the pin, or on a long
 // hole the mapped centerline about one club-length out) must clear every tree, also with the aim off by 1 degree either way.
+// Every tee must also stand on traced tee turf (surface class tee), so the starting lie reads Tee. (Holes 14 and 18 Copper once sat on the edge of their pad.)
 // History: hole 2 started all three tees on a pad boxed in by pines; hole 16 Copper sat on the east end of its pad among pines.
 const load = <T>(p: string) => JSON.parse(readFileSync(new URL("../public/" + p, import.meta.url), "utf8")) as T;
 const manifest = load<{ holes: { hole: number; data: string }[]; shared: string }>("course-manifest.json");
@@ -20,6 +21,8 @@ describe("tee lanes are open (default aim, real lidar trees)", () => {
       cl[cl.length - 1] = { ...c.pin };
       for (const t of data.tees) {
         const tee = c.teePos(t.id);
+        // the ball starts on the tee pad: the HUD lie ("Tee") is the surface under the ball
+        expect(c.surfaceAt(tee.x, tee.z), "hole " + mh.hole + " " + t.id + " lie").toBe("tee");
         const d = Math.hypot(c.pin.x - tee.x, c.pin.z - tee.z);
         const clubId: ClubId = autoSelectClub(d, "tee", c.pin.y - tee.y);
         const reach = club(clubId).carryYd * YD;

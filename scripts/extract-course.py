@@ -148,7 +148,7 @@ corridors_en = []
 TEE_PADS = {2: [(-252.63, 535.08), (-245.72, 513.15)]}
 # Tee pads re-assigned from the satellite-traced tee masks (pad mask points whose straight distance to the pin best matches the card yardage, with an
 # open driver/approach lane through the lidar canopy; tests/tee-lanes.test.ts). Course E/N metres. Tees not listed keep the mapped elevation-json pick.
-TEE_OVR = {4: {'silver': (-316.92, 83.48)}, 6: {'gold': (-286.95, -60.85), 'silver': (-305.17, -75.58)}, 7: {'gold': (-763.85, 116.9)}, 8: {'copper': (-715.52, 290.32)}, 9: {'copper': (-222.31, 586.35), 'gold': (-196.18, 612.38), 'silver': (-172.17, 626.47)}, 10: {'silver': (-497.15, 858.79)}, 14: {'silver': (-882.33, 340.72)}, 16: {'copper': (-252.42, 511.61), 'silver': (-209.12, 538.74)}}
+TEE_OVR = {4: {'silver': (-316.92, 83.48)}, 6: {'gold': (-286.95, -60.85), 'silver': (-305.17, -75.58)}, 7: {'gold': (-763.85, 116.9)}, 8: {'copper': (-715.52, 290.32)}, 9: {'copper': (-222.31, 586.35), 'gold': (-196.18, 612.38), 'silver': (-172.17, 626.47)}, 10: {'silver': (-497.15, 858.79)}, 14: {'copper': (-921.64, 349.27), 'silver': (-882.33, 340.72)}, 16: {'copper': (-252.42, 511.61), 'silver': (-209.12, 538.74)}, 18: {'copper': (167.34, 951.22)}}
 def extract(n):
     cfg = cfg_of(n)
     assert abs(cfg["lat0"] - cfg1["lat0"]) < 1e-9 and abs(cfg["lon0"] - cfg1["lon0"]) < 1e-9
