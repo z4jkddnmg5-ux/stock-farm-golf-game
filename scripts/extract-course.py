@@ -141,6 +141,11 @@ TEE_ORDER = [("copper", "Copper"), ("gold", "Gold"), ("silver", "Silver")]
 manifest = {"course": "Stock Farm Club", "place": "Hamilton, Montana", "designer": SC.get("designer"), "nine": "Full 18", "holes": []}
 corridors_en = []
 
+# Hole 2: the elevation json mapped a single tee box (pad A, 359 yd) so Copper/Gold/Silver all started on it. Pad A sits inside a grove of real
+# 8-14 m pines (lidar canopy + NAIP agree) 8-35 m ahead of it, so a driver along the fairway line hits trees at ~20 m. The satellite-traced tee
+# masks show four pads in a row; pads B (379 yd to the pin, the back tee the traced centerline starts from) and C (357 yd) match the card
+# (Copper 375, Gold/Silver 355) as well as pad A does and both have a clear line to the fairway. Centres in course E/N metres (tee-mask centroids).
+TEE_PADS = {2: [(-252.63, 535.08), (-245.72, 513.15)]}
 def extract(n):
     cfg = cfg_of(n)
     assert abs(cfg["lat0"] - cfg1["lat0"]) < 1e-9 and abs(cfg["lon0"] - cfg1["lon0"]) < 1e-9
@@ -148,6 +153,9 @@ def extract(n):
     hs = SC["holes"][n - 1]; par = hs["par"]
     # mapped tee boxes -> card tees (closest measured yardage to each card yardage)
     mapped = [(t["yards"],) + tuple(F.xy(t["lon"], t["lat"])) for t in elevj["tees"]]
+    if n in TEE_PADS:  # holes whose elevation json mapped fewer tee boxes than the card has: use the satellite-traced tee pads (see TEE_PADS)
+        PINYD = lambda e_, n_: float(np.hypot(e_ - cfg["pin_xy"][0], n_ - cfg["pin_xy"][1])) / 0.9144
+        mapped = [(round(PINYD(e_, n_)), e_, n_) for e_, n_ in TEE_PADS[n]]
     pick = {}
     for tid, _ in TEE_ORDER:
         card = CARD[tid][n - 1]
