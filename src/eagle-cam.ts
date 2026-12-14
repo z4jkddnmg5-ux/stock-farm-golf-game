@@ -17,9 +17,9 @@ export const ECAM = {
   back: 2.9, // m (horizontal) the lens rides behind the near bird, on its line home to the tree (landscape)
   side: 1.2, // m to one side: the bird and the crown sit apart (landscape)
   up: 2.8, // m above it: ~40 deg down onto its back (~25 deg even in the descending glide), so both spread wings read in planform (landscape)
-  backP: 4.9, sideP: 0.4, upP: 4.6, // portrait phones: ~6.5 m off, ~40 deg above, almost straight behind
+  backP: 6.0, sideP: 0.4, upP: -2.8, // portrait phones: ~6.6 m behind and ~25 deg below: in the nose-down glide home its underside (both wings) faces the lens; the bird against the sky and peaks, the crown + pond below it (clear of the caption)
   maxDown: 23, // deg: the steepest the lens looks down
-  fov: 62, fovP: 62, // deg (vertical) during the cutaway: wide enough for the bird, the crown and the peaks above them
+  fov: 62, fovP: 74, // deg (vertical) during the cutaway: wide enough for the bird, the crown and the peaks above them
   minAgl: 3, // m: the lens never comes nearer the ground than this
   treeNear: 24, // m: any part of the crown nearer the lens than this is a foreground blob
 } as const;
@@ -40,8 +40,8 @@ export function crownMid(tree: { x: number; y0: number; h: number; z: number }):
 /**
  * The tracking shot: the pair gliding home across the pond to their cottonwood. The lens rides behind the trailing (near) bird on its line to the
  * tree, with the lead gliding ahead toward the golden crown, the mirror pond under it and the Bitterroots behind. Landscape: ~5.5 m off, a little above
- * and to one side (the near bird ~20 % of frame width, the crown mid-frame beside it). Portrait phones: ~6.5 m behind and ~30 deg above, both wings
- * in planform, the crown above the bird and the peaks in the top third. `home` = crownMid(tree). Lens FOV: ECAM.fov / ECAM.fovP.
+ * and to one side (the near bird ~20 % of frame width, the crown mid-frame beside it). Portrait phones: ~6.4 m behind and a little below, both wings
+ * in planform (their underside in the nose-down glide), the bird against the sky / peaks with the crown and pond below it. `home` = crownMid(tree). Lens FOV: ECAM.fov / ECAM.fovP.
  */
 export function eagleCamPose(lead: EV3, trail: EV3, yaw: number, center: { x: number; z: number }, ground: (x: number, z: number) => number, t: number, portrait = false, home?: EV3): CamPose {
   const N = trail;
@@ -54,7 +54,7 @@ export function eagleCamPose(lead: EV3, trail: EV3, yaw: number, center: { x: nu
   pos.y = Math.max(pos.y, ground(pos.x, pos.z) + ECAM.minAgl);
   // aim between the near bird and the crown: the bird in the lower-middle, the tree mid-frame beyond it
   const u = (q: EV3) => { const x = q.x - pos.x, y = q.y - pos.y, z = q.z - pos.z, l = Math.hypot(x, y, z) || 1; return { x: x / l, y: y / l, z: z / l }; };
-  const a = u(N), b = u(H), w = portrait ? 0.15 : 0.15; // mostly toward the crown: the horizon and the Bitterroots stay in the top of the frame
+  const a = u(N), b = u(H), w = portrait ? 0.5 : 0.15; // mostly toward the crown: the horizon and the Bitterroots stay in the top of the frame
   const dx = a.x * w + b.x * (1 - w), dz = a.z * w + b.z * (1 - w), dh = Math.hypot(dx, dz) || 1;
   const dy = Math.max(a.y * w + b.y * (1 - w), -dh * Math.tan((ECAM.maxDown * Math.PI) / 180)); // never steeper: the peaks stay in the top of the frame
   const look = { x: pos.x + dx * 10, y: pos.y + dy * 10, z: pos.z + dz * 10 };
