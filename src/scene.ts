@@ -558,6 +558,8 @@ export class World {
           "float fLean = fwLean(fStripe, fVd, fT);",
           "float fGraz = 1.0 - abs(fVd.y);",
           "fwC = fwSheen(fwC, fStripe, fLean, fVd, fT, uSunXZ);",
+          // bolder read of the mowing pattern down the hole (the VR flyover / broadcast look): extra lean contrast past ~60 m
+          "fwC *= 1.0 + fLean * 0.07 * smoothstep(50.0, 240.0, length(vGW - cameraPosition));",
           // blade-scale grain combed along the cut (0.02-0.3 m), faded by pixel footprint so it never moires
           "vec2 fQ = vec2(dot(vGW.xz, fT), dot(vGW.xz, vec2(-fT.y, fT.x)));",
           "float fMicro = texture2D(uGrain, vec2(fQ.x * 1.3, fQ.y * 5.5)).r * 0.55 + texture2D(uGrain, vGW.xz * 2.4 + 0.3).r * 0.45;",

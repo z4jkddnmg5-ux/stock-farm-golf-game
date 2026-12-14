@@ -11,9 +11,9 @@ const lin = (hex: string) => { const c = new THREE.Color(hex); return "vec3(" + 
 /** GLSL (linear colours): horizon haze for a view direction, and the full sky. */
 export const ATMOS_GLSL = [
   "const vec3 ATM_SUN = " + v(SUN_DIR) + ";",
-  "const vec3 ATM_HAZE = " + lin("#b6c4da") + ";", // clean, dry Montana horizon (pale blue, not grey overcast)
-  "const vec3 ATM_SUNHAZE = " + lin("#f4e0bd") + ";",
-  "const vec3 ATM_BELT = " + lin("#d9b9c4") + ";",
+  "const vec3 ATM_HAZE = " + lin("#a9bfe0") + ";", // clean, dry Montana horizon (clear blue, not grey overcast or pink)
+  "const vec3 ATM_SUNHAZE = " + lin("#f2e6cf") + ";",
+  "const vec3 ATM_BELT = " + lin("#bccbe2") + ";",
   "const vec3 ATM_ZENITH = " + lin("#1a4ea6") + ";",
   "const vec3 ATM_MID = " + lin("#6296da") + ";",
   "const vec3 ATM_SUNCOL = " + lin("#fff0d2") + ";",
