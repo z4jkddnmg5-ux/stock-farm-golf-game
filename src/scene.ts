@@ -94,6 +94,11 @@ export class World {
   private beads!: THREE.Points;
   private gridLines!: THREE.LineSegments;
   private beadMat!: THREE.ShaderMaterial;
+  /** the dotted break read + the cup pulse (drop / lip-out) */
+  puttDots!: PuttDots;
+  private cupPulses: { m: THREE.Mesh; t: number; life: number; r1: number }[] = [];
+  /** 1 = the putt grid highlights the straight ball-cup corridor; lower while the dotted read is up so the two do not fight */
+  private puttCorr = { value: 1 };
   private puffTex: THREE.Texture | null = null;
   private particles: { pts: THREE.Points; vel: Float32Array; life: number; max: number; grav: number }[] = [];
   private camPos = new THREE.Vector3();
@@ -218,6 +223,7 @@ export class World {
     this.previewDots.frustumCulled = false;
     this.previewDots.renderOrder = 4;
     this.scene.add(this.previewDots);
+    this.puttDots = new PuttDots(this.scene, () => this.course);
     // putt aim line: a dark edge under a brass core, wide enough to read on bentgrass
     const ribbon = (color: string, opacity: number, order: number) => {
       const rg = new THREE.BufferGeometry();
@@ -1241,9 +1247,9 @@ export class World {
     geo.setAttribute("aSlope", new THREE.Float32BufferAttribute(slope, 3));
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, fog: false,
-      uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 }, uScale: { value: 1 }, uLineA: this.puttA, uLineB: this.puttB },
+      uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 }, uScale: { value: 1 }, uLineA: this.puttA, uLineB: this.puttB, uCorr: this.puttCorr },
       vertexShader: [
-        "attribute vec3 aSlope; uniform float uTime; uniform float uScale; uniform vec2 uLineA; uniform vec2 uLineB; varying vec3 vCol; varying float vA; varying float vFocus; varying float vVis;",
+        "attribute vec3 aSlope; uniform float uTime; uniform float uScale; uniform float uCorr; uniform vec2 uLineA; uniform vec2 uLineB; varying vec3 vCol; varying float vA; varying float vFocus; varying float vVis;",
         "vec3 ramp(float p){",
         " if(p<1.0) return mix(vec3(0.35,0.6,1.0), vec3(0.3,0.95,1.0), p);",
         " if(p<2.5) return mix(vec3(0.3,0.95,1.0), vec3(0.55,1.0,0.45), (p-1.0)/1.5);",
@@ -1257,10 +1263,10 @@ export class World {
         // brighter along the actual putt line (ball -> cup), calmer elsewhere
         " vec2 ab = uLineB - uLineA; float tl = clamp(dot(position.xz - uLineA, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);",
         " float dl = length(position.xz - uLineA - ab * tl);",
-        " vFocus = mix(0.05, 0.5, 1.0 - smoothstep(1.4, 3.6, dl));",
+        " vFocus = mix(0.05, mix(0.2, 0.5, uCorr), 1.0 - smoothstep(1.4, 3.6, dl));",
         // fade out by ~8 m from the ball; the beads strung along the putt line itself stay readable past that
         " float onLine = 1.0 - smoothstep(0.6, 1.3, dl);",
-        " vVis = mix(0.03, 1.0, 1.0 - smoothstep(2.5, 7.5, length(position.xz - uLineA))); vVis = max(vVis, onLine * 0.9);",
+        " vVis = mix(0.03, 1.0, 1.0 - smoothstep(2.5, 7.5, length(position.xz - uLineA))); vVis = max(vVis, onLine * 0.9 * uCorr);",
         " vec3 p = position; p.xz += d * ph * 0.42 * clamp(pct/2.0, 0.15, 1.0);",
         " vCol = ramp(pct); vA = sin(ph*3.14159);",
         " vec4 mv = modelViewMatrix * vec4(p,1.0);",
@@ -1298,13 +1304,13 @@ export class World {
     // faint draped grid (PGA 2K style): thin, low opacity, strongest on the putt line and fading out ~5-11 m from the ball
     const lineMat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, fog: false,
-      uniforms: { uAlpha: { value: 0 }, uLineA: this.puttA, uLineB: this.puttB },
+      uniforms: { uAlpha: { value: 0 }, uLineA: this.puttA, uLineB: this.puttB, uCorr: this.puttCorr },
       vertexShader: [
-        "attribute vec3 color; uniform vec2 uLineA; uniform vec2 uLineB; uniform float uAlpha; varying vec3 vC; varying float vAl;",
+        "attribute vec3 color; uniform vec2 uLineA; uniform vec2 uLineB; uniform float uAlpha; uniform float uCorr; varying vec3 vC; varying float vAl;",
         "void main(){",
         " vec2 ab = uLineB - uLineA; float tl = clamp(dot(position.xz - uLineA, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);",
         " float dl = length(position.xz - uLineA - ab * tl);",
-        " vAl = uAlpha * (0.022 + 0.075 * (1.0 - smoothstep(1.4, 4.0, dl))) * mix(0.03, 1.0, 1.0 - smoothstep(2.5, 7.5, length(position.xz - uLineA)));",
+        " vAl = uAlpha * (0.022 + 0.075 * mix(0.3, 1.0, uCorr) * (1.0 - smoothstep(1.4, 4.0, dl))) * mix(0.03, 1.0, 1.0 - smoothstep(2.5, 7.5, length(position.xz - uLineA)));",
         " vC = color; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
       ].join("\n"),
       fragmentShader: "varying vec3 vC; varying float vAl; void main(){ gl_FragColor = vec4(vC, vAl); }",
@@ -1376,6 +1382,21 @@ export class World {
   /** the Stimp-11 read grid highlights the corridor between ball and cup */
   setPuttLine(a: V3, b: V3): void { this.puttA.value.set(a.x, a.z); this.puttB.value.set(b.x, b.z); }
   setGreenGrid(on: boolean): void { this.greenGridTarget = on ? 1 : 0; }
+  /** the dotted putt read (null / empty hides it); while it is up the grid stops highlighting the straight ball-cup corridor */
+  showPuttDots(points: V3[] | null, fresh = false): void {
+    this.puttDots.set(points, fresh);
+    this.puttCorr.value = points && points.length ? 0 : 1;
+  }
+  /** a faint ring blooms on the cup rim: white when the ball drops, brass when it lips out */
+  cupPulse(kind: "drop" | "lip"): void {
+    const p = this.course.pin, n = this.course.normalAt(p.x, p.z);
+    const m = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48), new THREE.MeshBasicMaterial({ color: kind === "drop" ? "#fff6dc" : "#e8c77a", transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
+    m.position.set(p.x + n.x * 0.016, p.y + n.y * 0.016, p.z + n.z * 0.016);
+    m.lookAt(p.x + n.x, p.y + n.y, p.z + n.z);
+    m.renderOrder = 7;
+    this.scene.add(m);
+    this.cupPulses.push({ m, t: 0, life: kind === "drop" ? 0.7 : 0.55, r1: kind === "drop" ? 0.2 : 0.15 });
+  }
   setCamera(pos: THREE.Vector3, look: THREE.Vector3, snap = false, speed = 3): void {
     this.camPosT.copy(pos); this.camLookT.copy(look); this.camSpeed = speed;
     if (snap) { this.camPos.copy(pos); this.camLook.copy(look); }
@@ -1394,6 +1415,9 @@ export class World {
     const top = this.tracer.apex;
     if (top) { this.apex.position.set(top.x, top.y, top.z); this.apex.visible = true; }
   }
+  addTracerPoint(p: V3): void { this.tracer.add(p.x, p.y + 0.05, p.z); }
+  /** the trail's live stats (QA / tests) */
+  get tracerInfo(): { points: number; length: number; visible: boolean; bytes: number } { return { points: this.tracer.count, length: this.tracer.length, visible: this.tracer.mesh.visible, bytes: this.tracer.bufferBytes }; }
   showPreview(path: V3[] | null, landing: V3 | null, ringRadius = 3): void {
     const pg = this.previewDots.geometry;
     const arr = pg.attributes.position!.array as Float32Array;
@@ -1415,9 +1439,6 @@ export class World {
     this.aimPts = []; this.aimGy = [];
     if (path && path.length > 1 && ringRadius >= 1) {
       const push = (p: V3, lift: number) => {
-  addTracerPoint(p: V3): void { this.tracer.add(p.x, p.y + 0.05, p.z); }
-  /** the trail's live stats (QA / tests) */
-  get tracerInfo(): { points: number; length: number; visible: boolean; bytes: number } { return { points: this.tracer.count, length: this.tracer.length, visible: this.tracer.mesh.visible, bytes: this.tracer.bufferBytes }; }
         const gy = this.course.inBounds(p.x, p.z) ? this.course.heightAt(p.x, p.z) : p.y;
         this.aimPts.push(new THREE.Vector3(p.x, Math.max(p.y, gy) + lift, p.z));
         this.aimGy.push(gy + lift);
@@ -1625,6 +1646,16 @@ export class World {
     if (this.camPos.y < gh + 0.6) this.camPos.y = gh + 0.6;
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    this.puttDots.update(dt, this.camera);
+    for (let i = this.cupPulses.length - 1; i >= 0; i--) {
+      const c = this.cupPulses[i]!;
+      c.t += dt;
+      const u = c.t / c.life;
+      if (u >= 1) { this.scene.remove(c.m); c.m.geometry.dispose(); (c.m.material as THREE.Material).dispose(); this.cupPulses.splice(i, 1); continue; }
+      const r = 0.07 + (c.r1 - 0.07) * (1 - (1 - u) * (1 - u));
+      c.m.scale.setScalar(r);
+      (c.m.material as THREE.MeshBasicMaterial).opacity = 0.55 * Math.sin(Math.min(1, u * 1.4) * Math.PI) * (1 - u);
+    }
     // ball readable at any distance: a minimum angular size in the air, plus the screen-stable ring
     const d = this.ball.position.distanceTo(this.camera.position);
     this.flightK += ((this.inFlight ? 1 : 0) - this.flightK) * Math.min(1, dt * 6);

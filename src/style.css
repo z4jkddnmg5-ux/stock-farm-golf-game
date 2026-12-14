@@ -243,3 +243,16 @@ body[data-mode="range"] .hole .caret, body[data-mode="putting"] .hole .caret { d
   #intro .how li { padding: 2px 4px; }
   #intro .link { margin-top: 2px; font-size: 11px; }
 }
+
+/* putting: Stimp + slope strip, break-read toggle, feet on the meter */
+#putt-strip { display: flex; align-items: center; gap: 8px; margin: 6px 4px 0; padding: 5px 10px; border-radius: 999px; width: fit-content; max-width: calc(100% - 8px); background: var(--glass); border: 1px solid var(--line); box-shadow: inset 0 1px 0 rgba(230,199,127,0.12), 0 2px 8px rgba(0,0,0,0.25); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); font-size: 12px; white-space: nowrap; overflow: hidden; }
+#putt-strip b { font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--brass2); }
+#putt-strip span { color: #fff; font-weight: 600; }
+#putt-strip span + span::before { content: "·"; color: var(--brass2); opacity: 0.7; margin-right: 8px; font-weight: 400; }
+#putt-strip.hide { display: none; }
+#btn-read { display: none; }
+body[data-club="P"] #btn-read { display: flex; }
+#btn-read span { font-size: 8px; letter-spacing: 0.02em; white-space: nowrap; }
+#btn-read[data-mode="off"] svg { opacity: 0.45; }
+#tick-ft { position: absolute; left: 50%; bottom: calc(100% + 11px); transform: translateX(-50%); font-size: 10px; font-weight: 700; letter-spacing: 0.04em; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.8); white-space: nowrap; }
+#meter .labels #meter-c { color: #fff; opacity: 1; letter-spacing: 0.06em; }

@@ -25,6 +25,7 @@
       <div class="chip lie"><small>Lie</small><b id="hud-lie" data-lie="tee">Tee</b></div>
       <div class="chip wind"><small>Wind</small><b><i id="hud-wind-arrow">↑</i><span id="hud-wind-mph">0 mph</span></b></div>
     </div>
+    <div id="putt-strip" class="hide"><b id="ps-stimp">Stimp 11</b><span id="ps-along">Flat</span><span id="ps-cross">no side slope</span></div>
   </header>
 
   <aside id="side">
@@ -34,6 +35,7 @@
     <button id="btn-mull" class="icon disabled" aria-label="Mulligan"><svg viewBox="0 0 24 24"><path d="M9 7H4V2 M4.6 7A8.5 8.5 0 1 1 3.6 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Mulligan</span><em id="mull-n">3</em></button>
     <button id="btn-restart" class="icon" aria-label="Restart"><svg viewBox="0 0 24 24"><path d="M4 4v6h6 M4.5 10A8 8 0 1 1 6 17.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Restart</span></button>
     <button id="btn-band" class="icon" aria-label="Putt distance"><svg viewBox="0 0 24 24"><circle cx="18" cy="17" r="2.2" fill="currentColor"/><path d="M3 17h9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 3"/><path d="M3 12v10" stroke="currentColor" stroke-width="1.6"/></svg><span id="band-name">8–20 ft</span></button>
+    <button id="btn-read" class="icon" aria-label="Break read length"><svg viewBox="0 0 24 24"><circle cx="4.5" cy="18" r="1.7" fill="currentColor"/><circle cx="9" cy="14.8" r="1.7" fill="currentColor"/><circle cx="13.8" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="6.5" r="1.7" fill="currentColor" opacity=".45"/></svg><span id="read-name">Read: Partial</span></button>
     <button id="btn-home" class="icon" aria-label="Main menu"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Menu</span></button>
     <button id="btn-mute" class="icon" aria-label="Mute">🔊</button>
   </aside>
@@ -46,9 +48,9 @@
       <div class="zone"></div>
       <div class="sweet"></div>
       <div id="meter-fill"></div>
-      <div id="tick" class="hide"></div>
+      <div id="tick" class="hide"><span id="tick-ft"></span></div>
       <div id="meter-mark" class="hide"></div>
-      <div class="labels"><span>Snap</span><span>Power</span><span>100%</span></div>
+      <div class="labels"><span id="meter-l">Snap</span><span id="meter-c">Power</span><span id="meter-r">100%</span></div>
     </div>
     <div class="bar">
       <button id="club"><small>Club · tap</small><b id="club-name">Driver</b><span id="club-dist">265 yds</span></button>

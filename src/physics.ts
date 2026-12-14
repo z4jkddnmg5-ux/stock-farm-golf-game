@@ -54,8 +54,10 @@ export function stimpMu(stimpFt: number): number {
   const d = stimpFt * 0.3048;
   return (1.83 * 1.83) / (2 * d) / G;
 }
+/** Green speed (Stimpmeter feet): the greens roll like a private club in the Mountain West, 10-11 ft */
+export const GREEN_STIMP = 11;
 export const SURF: Record<Surface, SurfaceProps> = {
-  green: { restitution: 0.22, keep: 0.6, mu: stimpMu(11), lieSpeed: 1 },
+  green: { restitution: 0.22, keep: 0.6, mu: stimpMu(GREEN_STIMP), lieSpeed: 1 },
   fringe: { restitution: 0.24, keep: 0.6, mu: 0.085, lieSpeed: 0.97 },
   fairway: { restitution: 0.3, keep: 0.62, mu: 0.2, lieSpeed: 1 },
   tee: { restitution: 0.3, keep: 0.62, mu: 0.2, lieSpeed: 1 },

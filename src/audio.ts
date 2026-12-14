@@ -82,6 +82,13 @@ export class Sfx {
     for (let i = 0; i < 5; i++) this.tone(1900 - i * 160, 0.05, 0.22 - i * 0.03, "triangle", i * 0.045);
     this.burst({ type: "lowpass", freq: 700, gain: 0.3, decay: 0.15, delay: 0.24 });
   }
+  /** the ball dropping into the cup: a soft plop for a dying putt, a livelier rattle for a firm one */
+  cupDrop(speed: number): void {
+    const hard = Math.max(0, Math.min(1, (speed - 0.4) / 1.2));
+    this.tone(210, 0.09, 0.22, "sine", 0, 120);
+    this.burst({ type: "lowpass", freq: 600, gain: 0.22, decay: 0.1, delay: 0.02 });
+    for (let i = 0; i < 1 + Math.round(hard * 4); i++) this.tone(1900 - i * 170, 0.05, (0.16 - i * 0.025) * (0.5 + 0.5 * hard), "triangle", 0.06 + i * 0.045);
+  }
   splash(): void { this.burst({ type: "lowpass", freq: 1500, gain: 0.6, attack: 0.01, decay: 0.6, sweepTo: 300 }); }
   tick(): void { this.tone(1800, 0.03, 0.08, "sine"); }
   pure(): void { this.tone(1568, 0.25, 0.12, "sine"); this.tone(2093, 0.3, 0.08, "sine", 0.05); }
