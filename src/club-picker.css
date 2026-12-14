@@ -26,7 +26,7 @@
 .cp-club.cur .cp-name { color: #fff7ea; font-weight: 700; }
 .cp-club.rec { border-color: var(--copper2); }
 .cp-club.rec:not(.cur) { box-shadow: inset 0 0 0 1px rgba(217, 132, 79, 0.55); }
-.cp-tag { position: absolute; top: -7px; right: 8px; padding: 1px 6px; border-radius: 999px; font-size: 8px; letter-spacing: 0.14em; text-transform: uppercase;
+.cp-tag { position: absolute; top: 2px; right: 4px; padding: 1px 6px; border-radius: 999px; font-size: 8px; letter-spacing: 0.14em; text-transform: uppercase;
   background: var(--copper2); color: #1b130a; font-weight: 700; }
 .cp-legend { display: flex; gap: 16px; margin-top: 10px; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(244, 234, 214, 0.72); }
 .cp-legend span { display: flex; align-items: center; gap: 6px; }
