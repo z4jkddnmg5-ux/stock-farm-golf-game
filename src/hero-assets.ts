@@ -267,14 +267,22 @@ export function buildHeroPines(lib: HeroLib, mats: HeroMaterials, trees: Tree[])
   return out;
 }
 
-/** per-frame LOD: full hero pines near the camera, LOD1 beyond `dist`, the flat pine cards beyond `cardDist` (when the chunk has cards) */
-export function updateHeroLod(chunks: HeroChunk[], cam: { x: number; z: number }, dist = PINE_LOD_DIST, cardDist = Infinity): void {
+/**
+ * per-frame LOD: full hero pines near the camera, LOD1 beyond `dist`, the flat pine cards beyond `cardDist` (when the chunk has cards).
+ * With `shadowReach` > 0 (phone tiers) the sculpted meshes cast no shadow; within that range the chunk's cards stay in the shadow pass only
+ * (layer 1: the sun's shadow camera renders layers 0+1, the main camera layer 0) so near pines still drop their shadows for ~6 triangles a tree.
+ */
+export function updateHeroLod(chunks: HeroChunk[], cam: { x: number; z: number }, dist = PINE_LOD_DIST, cardDist = Infinity, shadowReach = 0): void {
   for (const c of chunks) {
     const d = Math.hypot(c.cx - cam.x, c.cz - cam.z);
     const near = d < dist, far = d >= cardDist && !!c.card && c.card.length > 0;
     for (const m of c.hi) m.visible = near;
     for (const m of c.lo) m.visible = !near && !far;
-    if (c.card) for (const m of c.card) m.visible = far;
+    if (c.card) for (const m of c.card) {
+      if (far) { m.visible = true; m.layers.set(0); } // seen (and shadowing) as flat cards
+      else if (shadowReach > 0 && d < shadowReach) { m.visible = true; m.layers.set(1); } // shadow-only proxy for the sculpted pines
+      else m.visible = false;
+    }
   }
 }
 

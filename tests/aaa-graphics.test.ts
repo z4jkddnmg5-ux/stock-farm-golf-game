@@ -135,9 +135,9 @@ describe("sculpted bunker meshes", () => {
 });
 
 describe("render budget + cinematic grade", () => {
-  it("desktop: 4096 tight-frustum shadows + ultra turf; mobile: 1536 + lighter budget", () => {
+  it("desktop: 4096 tight-frustum shadows + ultra turf; mobile: 1024 + lighter budget", () => {
     const d = renderQuality(1280, 800), m = renderQuality(390, 844);
-    expect(d.shadowSize).toBe(4096); expect(m.shadowSize).toBe(1536);
+    expect(d.shadowSize).toBe(4096); expect(m.shadowSize).toBe(1024);
     expect(d.shadowHalf).toBeLessThanOrEqual(30); expect(m.shadowHalf).toBeLessThanOrEqual(d.shadowHalf);
     expect(Math.abs(d.shadowBias)).toBeLessThan(0.001);
     expect(m.turfDensity).toBeLessThan(d.turfDensity); expect(m.patchCap).toBeLessThan(d.patchCap);

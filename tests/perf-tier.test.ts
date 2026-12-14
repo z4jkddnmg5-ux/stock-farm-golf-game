@@ -185,3 +185,29 @@ describe("loading card copy", () => {
     expect(stageMessage(0)).toMatch(/terrain/); expect(stageMessage(0.5)).toMatch(/turf/); expect(stageMessage(0.8)).toMatch(/pines/); expect(stageMessage(1)).toMatch(/bunkers/);
   });
 });
+
+describe("phone shadow budget (GA-50 round 2)", () => {
+  it("only phone/low use shadow proxies, with a smaller map and a tighter frustum than tablet and desktop", () => {
+    const d = renderQuality(1280, 800, "desktop"), t = renderQuality(800, 1100, "tablet"), p = renderQuality(390, 844, "phone"), l = renderQuality(390, 844, "low");
+    expect(d.shadowProxy).toBe(false); expect(t.shadowProxy).toBe(false); expect(p.shadowProxy && l.shadowProxy).toBe(true);
+    expect(p.shadowSize).toBeLessThanOrEqual(1024); expect(l.shadowSize).toBeLessThanOrEqual(p.shadowSize);
+    expect(p.shadowHalf).toBeLessThan(t.shadowHalf); expect(l.shadowHalf).toBeLessThanOrEqual(p.shadowHalf);
+    expect(p.shadowReach).toBeGreaterThan(0); expect(d.shadowReach).toBe(0);
+    // texel density stays within ~25% of the old phone map (44 m over 1536 px) so shadow edges stay crisp
+    expect((p.shadowHalf * 2) / p.shadowSize).toBeLessThan(0.036);
+  });
+  it("proxy cards: shadow-only (layer 1) inside the reach, normal card when far, hidden between", () => {
+    const mk = () => new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 1);
+    const hi = mk(), lo = mk(), card = mk();
+    const ch: HeroChunk = { cx: 0, cz: 0, hi: [hi], lo: [lo], card: [card] };
+    updateHeroLod([ch], { x: 30, z: 0 }, 70, 230, 80);
+    expect(card.visible).toBe(true); expect(card.layers.test(new THREE.Layers())).toBe(false); // layer 1 only: the main camera (layer 0) skips it
+    expect(hi.visible).toBe(true); expect(lo.visible).toBe(false);
+    updateHeroLod([ch], { x: 150, z: 0 }, 70, 230, 80);
+    expect(card.visible).toBe(false); expect(lo.visible).toBe(true);
+    updateHeroLod([ch], { x: 300, z: 0 }, 70, 230, 80);
+    expect(card.visible).toBe(true); expect(card.layers.test(new THREE.Layers())).toBe(true); expect(lo.visible).toBe(false);
+    updateHeroLod([ch], { x: 30, z: 0 }, 70, 230, 0); // desktop path: no proxies
+    expect(card.visible).toBe(false);
+  });
+});

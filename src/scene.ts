@@ -178,6 +178,7 @@ export class World {
     this.sun.shadow.bias = q.shadowBias;
     this.sun.shadow.normalBias = q.shadowNormalBias;
     this.sun.shadow.radius = q.shadowRadius;
+    if (q.shadowProxy) sc.layers.enable(1); // shadow-only proxies (layer 1) join the shadow pass; the main camera never sees them
     this.scene.add(this.sun, this.sun.target);
 
     this.buildSky();
@@ -1128,13 +1129,28 @@ export class World {
     const owner = new Map<Course["trees"][number], HeroChunk>();
     for (const ch of chunks) for (const t of ch.trees ?? []) owner.set(t, ch);
     const m4 = new THREE.Matrix4(), col = new THREE.Color();
+    // far hero pines stand in for a dense sculpted crown, so they get a fuller, slightly brighter card than the course's far filler pines:
+    // wider cards, a lower alpha cut, a stronger mip alpha boost (the c4ad490 crown fix, pushed further) and +12% instance brightness
+    const widen = new THREE.Matrix4().makeScale(1.16, 1, 1.16);
+    const farMats = new Map<THREE.Material, THREE.Material>();
+    const farMat = (base: THREE.Material): THREE.Material => {
+      let m = farMats.get(base);
+      if (!m) {
+        m = base.clone(); m.alphaTest = Math.min(base.alphaTest, 0.32);
+        const prev = base.onBeforeCompile;
+        m.onBeforeCompile = (sh, r) => { prev.call(base, sh, r); sh.fragmentShader = sh.fragmentShader.replace("tMip * 0.25;", "tMip * 0.6;"); };
+        m.customProgramCacheKey = () => "sf-pine-far-card";
+        farMats.set(base, m);
+      }
+      return m;
+    };
     for (const ch of chunks) ch.card = [];
     for (const s of slots) {
       const per = new Map<HeroChunk, number[]>();
       for (const i of s.idx) { const ch = owner.get(s.list[i]!); if (!ch) continue; let a = per.get(ch); if (!a) per.set(ch, (a = [])); a.push(i); }
       for (const [ch, ids] of per) {
-        const im = new THREE.InstancedMesh(s.im.geometry, s.im.material, ids.length);
-        ids.forEach((i, k) => { s.im.getMatrixAt(i, m4); im.setMatrixAt(k, m4); if (s.im.instanceColor) { s.im.getColorAt(i, col); im.setColorAt(k, col); } });
+        const im = new THREE.InstancedMesh(s.im.geometry, farMat(s.im.material as THREE.Material), ids.length);
+        ids.forEach((i, k) => { s.im.getMatrixAt(i, m4); im.setMatrixAt(k, m4.multiply(widen)); if (s.im.instanceColor) { s.im.getColorAt(i, col); im.setColorAt(k, col.multiplyScalar(1.12)); } });
         im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
         im.castShadow = true; im.visible = false; im.name = "hero-far-cards";
         im.computeBoundingSphere();
@@ -1153,9 +1169,11 @@ export class World {
       if (!this.heroMats) this.heroMats = heroMaterials((k) => this.pbrTex(k), this.treeTime);
       const mats = this.heroMats;
       this.heroChunks = buildHeroPines(lib, mats, trees);
+      const proxy = this.quality.shadowProxy && Number.isFinite(this.quality.pineCardDist);
+      if (proxy) for (const ch of this.heroChunks) for (const im of [...ch.hi, ...ch.lo]) im.castShadow = false;
       for (const ch of this.heroChunks) for (const im of [...ch.hi, ...ch.lo]) this.hole.add(im);
       if (Number.isFinite(this.quality.pineCardDist)) this.buildFarPineCards(this.heroChunks, cardSlots);
-      updateHeroLod(this.heroChunks, this.camera.position, this.quality.pineLodDist, this.quality.pineCardDist);
+      updateHeroLod(this.heroChunks, this.camera.position, this.quality.pineLodDist, this.quality.pineCardDist, proxy ? this.quality.shadowReach : 0);
       const zero = new THREE.Matrix4().makeScale(0, 0, 0);
       for (const s of cardSlots) { for (const i of s.idx) s.im.setMatrixAt(i, zero); s.im.instanceMatrix.needsUpdate = true; s.im.computeBoundingSphere(); }
       const spots = boulderSpots(c.data.surface, c.classes, c.trees, 16, c.data.hole);
@@ -1165,6 +1183,7 @@ export class World {
       for (const ch of this.vegChunks) {
         if (ch.kind > 1 || !(ch.mesh as THREE.InstancedMesh).isInstancedMesh) continue;
         ch.hero = buildHeroSage(lib, mats, ch.mesh as THREE.InstancedMesh, TILE_FILL[ch.kind]!);
+        if (this.quality.shadowProxy) for (const m of ch.hero) m.castShadow = false;
         for (const m of ch.hero) this.hole.add(m);
       }
       if (vl) this.clearVegAlongArc(...vl);
@@ -1800,7 +1819,8 @@ export class World {
     });
     this.treeTime.value = this.time;
     this.mountains.update(dt);
-    if (this.heroChunks.length) updateHeroLod(this.heroChunks, this.camera.position, this.quality.pineLodDist, this.quality.pineCardDist);
+    const proxy = this.quality.shadowProxy;
+    if (this.heroChunks.length) updateHeroLod(this.heroChunks, this.camera.position, this.quality.pineLodDist, this.quality.pineCardDist, proxy ? this.quality.shadowReach : 0);
     // vegetation distance LOD: far chunks drop out (the NAIP ortho already carries them at that range)
     const cp = this.camera.position;
     for (const ch of this.vegChunks) {
@@ -1808,6 +1828,9 @@ export class World {
       const heroNear = !!ch.hero && d < this.quality.sageHeroDist;
       ch.mesh.visible = !heroNear && d < ch.maxDist * this.quality.vegDistK + ch.r;
       if (ch.hero) for (const m of ch.hero) m.visible = heroNear;
+      if (proxy && ch.hero) { // sculpted sage casts nothing on phones: its card copy stays in as a shadow-only proxy while the sculpted bush shows
+        if (heroNear) { ch.mesh.visible = d < this.quality.shadowReach + ch.r; ch.mesh.layers.set(1); } else ch.mesh.layers.set(0);
+      }
     }
     this.turf?.update(cp);
     for (const r of this.ripples) { r.t += dt; r.m.scale.setScalar(0.2 + r.t * 2.4); (r.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 - r.t * 0.55); }

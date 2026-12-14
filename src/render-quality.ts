@@ -12,6 +12,10 @@ export interface RenderQuality {
   /** half-extent (m) of the tight sun shadow frustum centred on the golfer / ball */
   shadowHalf: number;
   shadowRadius: number;
+  /** phone / low: sculpted pines + sage cast no shadow themselves; their flat cards (a few triangles a tree) are the shadow casters instead */
+  shadowProxy: boolean;
+  /** with shadowProxy: only chunks closer than this (m) cast tree shadows */
+  shadowReach: number;
   shadowBias: number;
   shadowNormalBias: number;
   /** static turf blade density multiplier (1 = desktop ultra) */
@@ -114,7 +118,7 @@ export function browserEnv(gl?: WebGLRenderingContext | WebGL2RenderingContext |
 }
 
 const DESKTOP: Omit<RenderQuality, "tier" | "mobile"> = {
-  shadowSize: 4096, shadowHalf: 26, shadowRadius: 2.5, shadowBias: -0.00025, shadowNormalBias: 0.018,
+  shadowSize: 4096, shadowHalf: 26, shadowRadius: 2.5, shadowProxy: false, shadowReach: 0, shadowBias: -0.00025, shadowNormalBias: 0.018,
   turfDensity: 1, patchCap: 24000, patchDensity: 1, patchRadius: 8,
   bloom: true, bloomScale: 0.5, samples: 4, ao: true, aoScale: 1, aoSamples: 16, aoDenoiseSamples: 16, smaa: true,
   prStart: 2, prMin: 1, prMax: 2, mtnFarStride: [1, 1], mtnNearStride: [1, 1], mtnFarSmallTex: false, anisotropy: 16,
@@ -125,19 +129,19 @@ const TABLET: Omit<RenderQuality, "tier" | "mobile"> = {
   turfDensity: 0.8, patchCap: 16000, patchDensity: 0.85, patchRadius: 7,
   bloomScale: 0.35, aoScale: 0.5, aoSamples: 12, aoDenoiseSamples: 8, smaa: false,
   prStart: 1.5, prMin: 1, prMax: 2, mtnFarStride: [2, 1], mtnNearStride: [1, 1], mtnFarSmallTex: true, anisotropy: 8,
-  pineLodDist: 120, pineCardDist: 260, sageHeroDist: 110, vegDistK: 0.9,
+  pineLodDist: 120, pineCardDist: 300, sageHeroDist: 110, vegDistK: 0.9,
 };
 const PHONE: Omit<RenderQuality, "tier" | "mobile"> = {
-  ...DESKTOP, shadowSize: 1536, shadowHalf: 22, shadowRadius: 2,
+  ...DESKTOP, shadowSize: 1024, shadowHalf: 17, shadowRadius: 2, shadowProxy: true, shadowReach: 80,
   turfDensity: 0.6, patchCap: 10000, patchDensity: 0.7, patchRadius: 6,
   bloomScale: 0.25, aoScale: 0.5, aoSamples: 8, aoDenoiseSamples: 8, smaa: false,
   prStart: 1.75, prMin: 1, prMax: 2, mtnFarStride: [2, 2], mtnNearStride: [1, 1], mtnFarSmallTex: true, anisotropy: 4,
-  pineLodDist: 90, pineCardDist: 190, sageHeroDist: 80, vegDistK: 0.75,
+  pineLodDist: 70, pineCardDist: 230, sageHeroDist: 70, vegDistK: 0.75,
 };
 const LOW: Omit<RenderQuality, "tier" | "mobile"> = {
-  ...PHONE, shadowSize: 1024, shadowHalf: 20, turfDensity: 0.45, patchCap: 6000, patchDensity: 0.55, patchRadius: 5,
+  ...PHONE, shadowSize: 768, shadowHalf: 14, shadowReach: 60, turfDensity: 0.45, patchCap: 6000, patchDensity: 0.55, patchRadius: 5,
   bloomScale: 0.25, samples: 2, ao: false, prStart: 1.25, prMin: 0.85, prMax: 1.5, mtnFarStride: [4, 2], mtnNearStride: [2, 1],
-  pineLodDist: 60, pineCardDist: 130, sageHeroDist: 50, vegDistK: 0.6,
+  pineLodDist: 45, pineCardDist: 170, sageHeroDist: 45, vegDistK: 0.6,
 };
 
 /** render budget for a tier (or, given only a viewport, the old size heuristic: a short side under 600 px is a phone) */
