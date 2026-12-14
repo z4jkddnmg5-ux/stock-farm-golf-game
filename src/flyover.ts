@@ -36,6 +36,7 @@ export const FLY = {
   endPitchMax: 15, // deg: the closing view never looks down steeper than this
   endPitch: 13, // deg the closing view looks down at the pin: flat, horizon in the upper quarter of the frame
   endCanopyRange: 50, // m: pines within this of the closing lens count (a big pine 50 m off can fill a quarter of the frame)
+  valleyMax: 0.22, // share of the closing frame the low-detail valley may show before the view comes in close and looks down onto the green
   canopyGoal: 0.03, // close-canopy share of the opening / closing frame the path search aims for (the test limit is 10%)
   hold: 0.55, // s held on the green before the hand-off
   fadeOut: 0.4, // s dip to dark
@@ -265,18 +266,21 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
   // closing: a flat look from a rest point whose frame has no close pines in it and where the green sits near the middle of the frame
   const ends: [number, number][] = [[48, 0], [48, -9], [48, 9], [58, 0], [58, -12], [58, 12], [68, 0], [68, -16], [68, 16], [48, -18], [48, 18], [68, -26], [68, 26]];
   let fin: FlyPath = best!, finC = Infinity;
-  const tryEnds = (aims: number[]): void => {
-    for (const aim of aims) for (const [endD, lat] of ends) {
-      const p = make(r0.back, r0.agl0, endD, lat, FLY.endPitch, aim);
+  const tryEnds = (aims: number[], list: [number, number][] = ends, pitch: number = FLY.endPitch): void => {
+    for (const aim of aims) for (const [endD, lat] of list) {
+      const p = make(r0.back, r0.agl0, endD, lat, pitch, aim);
       const e = p.sample(p.flyDur), ce = canopyViews(e, idx, FLY.endCanopyRange);
       const valley = Math.max(...FLY_VIEWS.map((v) => valleyShare(e, c, v.fov, v.aspect)));
       // pines in the frame, a green far down the frame and the smeared low-detail valley are all bad; the flattest, nearest, straightest rest point that avoids them wins
-      const sc = ce + Math.max(0, p.report.pinBelowAxis - 9) * 0.05 + Math.max(0, valley - 0.06) + (aim - FLY.endPitchMax) * 0.004;
+      const sc = ce + Math.max(0, p.report.pinBelowAxis - 9) * 0.05 + Math.max(0, valley - 0.06) + (Math.min(aim, 20) - FLY.endPitchMax) * 0.004;
       if (sc < finC) { finC = sc; fin = p; fin.report.canopyEnd = ce; fin.report.valleyEnd = valley; }
       if (sc <= FLY.canopyGoal) return;
     }
   };
   tryEnds([FLY.endPitchMax, FLY.endPitchMax + 2.5]);
+  // a green on a plateau above the valley floor (the property's edge sits right behind it): a flat view is half smeared valley, so come in closer and look
+  // down onto the green instead (the valley band is out of shot; no horizon on those holes)
+  if (fin.report.valleyEnd > FLY.valleyMax) tryEnds([60], [[34, 0], [34, -10], [34, 10], [44, 0], [44, -12], [44, 12], [26, 0]], 34);
   fin.report.canopyStart = r0.canopyStart;
   return fin;
 }
