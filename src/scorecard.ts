@@ -130,25 +130,28 @@ export function renderCard(inp: CardInput): string {
   const nines: [0 | 1, string][] = full ? [[0, "Out"], [1, "In"]] : [[backOnly ? 1 : 0, backOnly ? "In" : "Out"]];
   const title = finished ? (full ? "Round Complete" : (backOnly ? "Back 9 Complete" : "Front 9 Complete")) : "Scorecard";
   const meta = [cap(inp.golfer), cap(inp.tee) + " Tees", fmtDate(inp.date)].filter(Boolean).map(esc).join(" \u00b7 ");
-  let h = "<header class='rc-head'><div class='crest'>SF</div><p class='rc-kicker'>" + esc(inp.course) + "</p><h1 id='sc-title'>" + title + "</h1><p class='rc-meta'>" + meta + "</p></header>";
+  const head = "<header class='rc-head'><div class='crest'>SF</div><p class='rc-kicker'>" + esc(inp.course) + "</p><h1 id='sc-title'>" + title + "</h1><p class='rc-meta'>" + meta + "</p></header>";
   const flag = finished && inp.best && inp.best.newBest ? "<div class='rc-ribbon'>New Personal Best</div>" : finished && inp.best && inp.best.rank !== null && inp.best.hadPrior ? "<div class='rc-ribbon quiet'>No. " + inp.best.rank + " on your best rounds</div>" : "";
-  h += "<section class='rc-hero " + (under ? "under" : over ? "over" : "even") + "'><div class='rc-big' aria-label='Score to par'>" + (sum.played ? signed(sum.toPar) : "E") + "</div><p class='rc-line'>" +
-    (finished ? "<b>" + sum.strokes + "</b> strokes \u00b7 par " + sum.par : sum.played ? "<b>" + sum.strokes + "</b> strokes \u00b7 thru " + sum.played + " of " + sum.holes : "Round not started") + "</p>" + flag + "</section>";
-  h += "<div class='rc-nines'>" + nines.map(([n, nm]) => nineTable(inp, n, nm)).join("") + "</div>";
+  const mull = inp.mulligans ? " \u00b7 " + inp.mulligans + (inp.mulligans === 1 ? " mulligan" : " mulligans") : "";
+  const hero = "<section class='rc-hero " + (under ? "under" : over ? "over" : "even") + "'><div class='rc-big' aria-label='Score to par'>" + (sum.played ? signed(sum.toPar) : "E") + "</div><p class='rc-line'>" +
+    (finished ? "<b>" + sum.strokes + "</b> strokes \u00b7 par " + sum.par : sum.played ? "<b>" + sum.strokes + "</b> strokes \u00b7 thru " + sum.played + " of " + sum.holes : "Round not started") + "</p>" +
+    (mull && sum.played ? "<p class='rc-mull'>" + mull.slice(3) + "</p>" : "") + flag + "</section>";
+  let left = "<div class='rc-l'><div class='rc-nines'>" + nines.map(([n, nm]) => nineTable(inp, n, nm)).join("") + "</div>";
   if (full) {
     const o = summarize(inp.rows.slice(0, 9)), i = summarize(inp.rows.slice(9));
     const part = (v: CardSummary) => (v.played === 9 ? String(v.strokes) : "\u2013");
-    h += "<div class='rc-strip'><span>Out<b>" + part(o) + "</b></span><span>In<b>" + part(i) + "</b></span><span class='tot'>Total<b>" + (sum.played === 18 ? sum.strokes : "\u2013") + "</b></span><span>Par<b>" + sum.par + "</b></span></div>";
+    left += "<div class='rc-strip'><span>Out<b>" + part(o) + "</b></span><span>In<b>" + part(i) + "</b></span><span class='tot'>Total<b>" + (sum.played === 18 ? sum.strokes : "\u2013") + "</b></span><span>Par<b>" + sum.par + "</b></span></div>";
   }
-  h += "<ul class='rc-legend' aria-hidden='true'><li><span class='rc-m eagle'>2</span>Eagle</li><li><span class='rc-m birdie'>3</span>Birdie</li><li><span class='rc-m par'>4</span>Par</li><li><span class='rc-m bogey'>5</span>Bogey</li><li><span class='rc-m dbl'>6</span>Double+</li></ul>";
+  left += "<ul class='rc-legend' aria-hidden='true'><li><span class='rc-m eagle'>2</span>Eagle</li><li><span class='rc-m birdie'>3</span>Birdie</li><li><span class='rc-m par'>4</span>Par</li><li><span class='rc-m bogey'>5</span>Bogey</li><li><span class='rc-m dbl'>6</span>Double+</li></ul>";
+  if (!finished && sum.played && sum.played < sum.holes) left += "<p class='rc-note'>* nine in progress</p>";
+  left += "</div>";
   const avg = sum.played ? (sum.putts / sum.played).toFixed(2).replace(/0$/, "") : "";
-  h += "<div class='rc-tiles'>" +
+  const tiles = "<div class='rc-tiles'>" +
     "<div><small>Fairways</small><b>" + sum.fairways + "<i>/" + sum.fairwayHoles + "</i></b><span>" + pct(sum.fairways, sum.fairwayHoles) + "</span></div>" +
     "<div><small>Greens</small><b>" + sum.gir + "<i>/" + sum.played + "</i></b><span>" + pct(sum.gir, sum.played) + "</span></div>" +
     "<div><small>Putts</small><b>" + sum.putts + "</b><span>" + (avg ? avg + " per hole" : "\u2013") + "</span></div>" +
-    "<div><small>Penalties</small><b>" + sum.penalties + "</b><span>" + (inp.mulligans ? inp.mulligans + (inp.mulligans === 1 ? " mulligan" : " mulligans") : "no mulligans") + "</span></div></div>";
-  h += "<ul class='rc-mix'><li class='eagle'><b>" + sum.mix.eagle + "</b>Eagles</li><li class='birdie'><b>" + sum.mix.birdie + "</b>Birdies</li><li class='par'><b>" + sum.mix.par + "</b>Pars</li><li class='bogey'><b>" + sum.mix.bogey + "</b>Bogeys</li><li class='dbl'><b>" + sum.mix.dbl + "</b>Doubles+</li></ul>";
-  if (!finished && sum.played && sum.played < sum.holes) h += "<p class='rc-note'>* nine in progress</p>";
-  h += bestList(inp, sum);
-  return h;
+    "<div><small>Penalties</small><b>" + sum.penalties + "</b><span>" + (sum.penalties ? "OB / water" : "none") + "</span></div></div>";
+  const mix = "<ul class='rc-mix'><li class='eagle'><b>" + sum.mix.eagle + "</b>Eagles</li><li class='birdie'><b>" + sum.mix.birdie + "</b>Birdies</li><li class='par'><b>" + sum.mix.par + "</b>Pars</li><li class='bogey'><b>" + sum.mix.bogey + "</b>Bogeys</li><li class='dbl'><b>" + sum.mix.dbl + "</b>Doubles+</li></ul>";
+  // phone: one column in reading order (hero, nines, stats, best); desktop: nines left, score + stats + best right (CSS grid on .rc-cols)
+  return head + "<div class='rc-cols'><div class='rc-r'>" + hero + "</div>" + left + "<div class='rc-r'>" + tiles + mix + bestList(inp, sum) + "</div></div>";
 }

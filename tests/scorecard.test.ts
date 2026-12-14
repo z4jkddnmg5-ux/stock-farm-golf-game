@@ -286,6 +286,18 @@ describe("rendered card", () => {
     expect(html).toContain("Fairways"); expect(html).toContain("Greens"); expect(html).toContain("Putts"); expect(html).toContain("36");
     expect(html).not.toContain("class='cur'");
   });
+  it("reads hero first, then the nines, then stats and best rounds, and notes mulligans and penalty strokes", () => {
+    const html = renderCard(base({ mulligans: 2 }));
+    const at = (k: string) => html.indexOf(k);
+    expect(at("rc-hero")).toBeGreaterThan(-1);
+    expect(at("rc-hero")).toBeLessThan(at("rc-table")); expect(at("rc-table")).toBeLessThan(at("rc-tiles")); expect(at("rc-tiles")).toBeLessThan(at("rc-mix"));
+    expect(html).toContain("2 mulligans");
+    expect(renderCard(base({ mulligans: 1 }))).toContain("1 mulligan<");
+    expect(renderCard(base({ mulligans: 0 }))).not.toContain("mulligan");
+    const pen = rows().map((r, i) => (i === 3 ? { ...r, penalties: 2 } : r));
+    expect(renderCard(base({ rows: pen }))).toContain("OB / water");
+    expect(renderCard(base())).toContain("<span>none</span>");
+  });
   it("a back-9 round shows only the In table and its own par", () => {
     const html = renderCard(base({ scope: [10, 11, 12, 13, 14, 15, 16, 17, 18] }));
     expect(html.match(/<table/g)).toHaveLength(1);

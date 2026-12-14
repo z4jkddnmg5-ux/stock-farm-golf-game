@@ -447,7 +447,7 @@ function playAgain(): void {
 function cardToMenu(): void {
   const wasFinal = cardFinal;
   $("scorecard").classList.add("hide");
-  if (wasFinal) { round.restartRound(); savedRound = null; roundBegun = false; cardFinal = false; resultDate = null; }
+  if (wasFinal) { round.restartRound(); savedRound = null; roundBegun = false; cardFinal = false; resultDate = null; applyHoleUi(); }
   openMenu();
 }
 

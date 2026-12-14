@@ -245,7 +245,7 @@ body[data-club="P"] #meter .zone { opacity: 0.3; }
 .sc-actions { flex: 0 0 auto; display: grid; grid-template-columns: 1.25fr 1fr; gap: 8px; padding: 10px 12px calc(env(safe-area-inset-bottom) + 12px); border-top: 1px solid var(--line); background: rgba(8,18,13,0.92); }
 .sc-actions .cta { padding: 13px 8px; font-size: 15px; }
 .sc-actions .ghost { padding: 13px 8px; font-size: 15px; }
-.rc-head { text-align: center; }
+.rc-head { text-align: center; margin-bottom: 8px; }
 .rc-head .crest { width: 38px; height: 38px; margin-bottom: 4px; font-size: 12px; }
 .rc-kicker { margin: 0; font-family: Cinzel, Georgia, serif; font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--brass2); }
 .rc-head h1 { font-size: 26px; margin: 2px 0 2px; letter-spacing: 0.04em; }
@@ -261,7 +261,7 @@ body[data-club="P"] #meter .zone { opacity: 0.3; }
 .rc-ribbon.quiet { background: rgba(201,164,92,0.16); color: var(--brass2); border-color: var(--line); box-shadow: none; font-size: 11px; }
 .rc-nines { display: grid; gap: 8px; }
 .rc-table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; background: linear-gradient(180deg, #f6edd9, #eadcb9); color: #1d2a20; border-radius: 10px; overflow: hidden; border: 1px solid var(--brass); box-shadow: 0 6px 18px rgba(0,0,0,0.3); font-variant-numeric: tabular-nums; }
-.rc-table th[scope=row] { width: 12.5%; min-width: 34px; text-align: left; padding: 0 0 0 6px; font-family: Cinzel, Georgia, serif; font-size: 9px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--pine2); white-space: nowrap; }
+.rc-table th[scope=row] { width: 12.5%; min-width: 34px; text-align: left; padding: 0 0 0 6px; font-family: ui-sans-serif, -apple-system, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif; font-size: 9px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--pine2); white-space: nowrap; }
 .rc-table td, .rc-table thead th[scope=col] { text-align: center; padding: 0; height: 22px; font-size: 12px; border-top: 1px solid rgba(23,51,38,0.13); }
 .rc-table thead th { background: var(--pine2); color: var(--brass2); height: 24px; border-top: 0; font-family: Cinzel, Georgia, serif; font-size: 12px; font-weight: 700; }
 .rc-table thead th[scope=row] { color: var(--brass2); }
@@ -323,7 +323,7 @@ body[data-club="P"] #meter .zone { opacity: 0.3; }
 .rc-best i.under { color: #e6c77f; } .rc-best i.over { color: #e8b99a; } .rc-best i.even { color: #cfe3c9; }
 .rc-note { margin: 6px 0 0; font-size: 11px; opacity: 0.72; text-align: center; }
 @media (max-width: 420px) {
-  .rc-table th[scope=row] { min-width: 30px; padding-left: 4px; font-size: 8px; letter-spacing: 0.03em; }
+  .rc-table th[scope=row] { min-width: 30px; padding-left: 4px; font-size: 8px; letter-spacing: 0.02em; }
   .rc-m { width: 20px; height: 20px; font-size: 12px; }
   .rc-table .rc-score td, .rc-table .rc-score th { height: 30px; }
   .rc-big { font-size: 52px; }
@@ -331,3 +331,30 @@ body[data-club="P"] #meter .zone { opacity: 0.3; }
 }
 @media (max-height: 640px) { .rc-head .crest { display: none; } .rc-big { font-size: 44px; } }
 @media (prefers-reduced-motion: reduce) { .sc-card, .rc-big { animation: none; } }
+
+.rc-cols { display: flex; flex-direction: column; }
+.rc-mull { margin: 2px 0 0; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(244,234,214,0.6); }
+@media (min-width: 900px) {
+  .sc-card { width: min(1020px, 100%); }
+  .sc-scroll { padding: 16px 22px 8px; }
+  .rc-head h1 { font-size: 30px; }
+  .rc-cols { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); column-gap: 24px; grid-template-rows: auto 1fr; align-items: start; }
+  .rc-cols > .rc-l { grid-column: 1; grid-row: 1 / span 2; }
+  .rc-cols > .rc-r:first-child { grid-column: 2; grid-row: 1; }
+  .rc-cols > .rc-r:last-child { grid-column: 2; grid-row: 2; }
+  .rc-hero { padding: 0 0 8px; }
+  .rc-big { font-size: 64px; }
+  .rc-best { margin-top: 10px; }
+  .rc-best li { padding: 5px 6px; }
+  .rc-table td, .rc-table thead th[scope=col] { font-size: 13px; }
+  .rc-m { width: 24px; height: 24px; font-size: 14px; }
+  .rc-legend .rc-m { width: 16px; height: 16px; font-size: 9px; }
+}
+@media (min-width: 900px) and (max-height: 780px) {
+  .rc-head .crest { display: none; }
+  .rc-head h1 { font-size: 26px; }
+  .rc-big { font-size: 52px; }
+  .rc-table .rc-score td, .rc-table .rc-score th { height: 30px; }
+  .rc-tiles b { font-size: 19px; }
+}
+
