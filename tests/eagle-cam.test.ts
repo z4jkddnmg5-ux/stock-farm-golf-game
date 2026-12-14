@@ -67,20 +67,20 @@ describe("eagle cam run", () => {
 
 describe("eagle cam pose on the real hole 8 flight", () => {
   const site = eagleSite(c8)!, pair = new EaglePair(site), b = pair.birds[0];
-  const tree = { x: site.tree.x, z: site.tree.z, top: site.tree.y0 + site.tree.h };
+  
   it("a close shot of the gliding pair: clear of the ground and every crown, both birds in frame, sight line over the terrain", () => {
     for (let c = b.tSoar + 2; c < b.tLand - 6; c += 0.5) {
       if (!pair.soaring(c)) continue;
       for (let t = 0; t <= ECAM.track; t += 0.5) {
-        const mid = pair.centroid(c + t), p = eagleCamPose(mid, tree, (x, z) => c8.heightAt(x, z), t);
+        const mid = pair.centroid(c + t), p = eagleCamPose(mid, pair.yaw(c + t), site.center, (x, z) => c8.heightAt(x, z), t);
         expect(c8.inBounds(p.pos.x, p.pos.z)).toBe(true);
         expect(p.pos.y - c8.heightAt(p.pos.x, p.pos.z)).toBeGreaterThanOrEqual(ECAM.minAgl - 1e-6);
         for (const tr of site.trees) if (Math.hypot(tr.x - p.pos.x, tr.z - p.pos.z) < tr.r + 1) expect(p.pos.y).toBeGreaterThan(tr.y0 + tr.h + 1);
-        const d = Math.hypot(mid.x - p.pos.x, mid.y - p.pos.y, mid.z - p.pos.z); expect(d).toBeLessThan(28);
+        const d = Math.hypot(mid.x - p.pos.x, mid.y - p.pos.y, mid.z - p.pos.z); expect(d).toBeLessThan(13); expect(d).toBeGreaterThan(6); // a close-up: 6-13 m from the pair
         for (let k = 1; k < 10; k++) { const u = k / 10; const x = p.pos.x + (mid.x - p.pos.x) * u, y = p.pos.y + (mid.y - p.pos.y) * u, z = p.pos.z + (mid.z - p.pos.z) * u; expect(y).toBeGreaterThan(c8.heightAt(x, z)); }
         const fx = p.look.x - p.pos.x, fy = p.look.y - p.pos.y, fz = p.look.z - p.pos.z;
         for (const i of [0, 1] as const) { const e = b.position(0) && pair.birds[i].position(pair.tOf(i, c + t)); const ex = e.x - p.pos.x, ey = e.y - p.pos.y, ez = e.z - p.pos.z;
-          const ang = Math.acos((fx * ex + fy * ey + fz * ez) / (Math.hypot(fx, fy, fz) * Math.hypot(ex, ey, ez))) * 180 / Math.PI; expect(ang).toBeLessThan(27); } // inside the 50 deg landscape frame with room to spare
+          const ang = Math.acos((fx * ex + fy * ey + fz * ez) / (Math.hypot(fx, fy, fz) * Math.hypot(ex, ey, ez))) * 180 / Math.PI; expect(ang).toBeLessThan(36); } // both birds inside the 50 deg landscape frame (half-width ~39 deg) // inside the 50 deg landscape frame with room to spare
       }
     }
   });

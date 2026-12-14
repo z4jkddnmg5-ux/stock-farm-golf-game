@@ -15,7 +15,7 @@ function leafTexture(): THREE.CanvasTexture {
   for (let i = 0; i < 70; i++) {
     const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 100, px = 128 + Math.cos(a) * d, py = 128 + Math.sin(a) * d, s = 9 + r() * 9, rot = r() * Math.PI * 2;
     const k = 0.78 + r() * 0.3, hue = r();
-    const base = hue < 0.6 ? [236, 184, 46] : hue < 0.85 ? [246, 206, 72] : [214, 140, 38];
+    const base = hue < 0.55 ? [242, 190, 58] : hue < 0.88 ? [250, 212, 84] : [226, 160, 44];
     x.save(); x.translate(px, py); x.rotate(rot);
     const g = x.createLinearGradient(-s, 0, s, 0);
     g.addColorStop(0, "rgb(" + Math.round(base[0]! * k * 0.82) + "," + Math.round(base[1]! * k * 0.8) + "," + Math.round(base[2]! * k * 0.7) + ")");
@@ -53,7 +53,7 @@ function skeleton(big: boolean, seed: number, h: number): { br: Br[]; clumps: { 
         const az = r() * Math.PI * 2, out = new THREE.Vector3(Math.cos(az), 0.25 + r() * 0.5, Math.sin(az)).normalize();
         grow(cur.clone(), out.lerp(d, 0.35).normalize(), len * (0.42 + r() * 0.25), rb * 0.6, lvl + 1);
       }
-      if (lvl >= 2 && s >= 1 && r() < 0.8) clumps.push({ p: cur.clone(), s: (big ? 1.5 : 1.1) * (0.7 + r() * 0.6) });
+      if (lvl >= 1 && s >= 1 && r() < (lvl >= 2 ? 0.9 : 0.5)) clumps.push({ p: cur.clone(), s: (big ? 1.5 : 1.1) * (0.7 + r() * 0.6) });
     }
     if (lvl >= maxL) { clumps.push({ p: cur.clone(), s: (big ? 1.7 : 1.2) * (0.7 + r() * 0.6) }); return; }
     const kids = lvl === 0 ? (big ? 5 : 3) : 2;
@@ -105,14 +105,14 @@ export function buildDeciduous(trees: DecidTree[], leafK = 1): DecidBuild | null
       const w = W(cl.p), hf = (w.y - t.y0) / t.h;
       if (hf < 0.32) continue;
       if (t.big && hf > 0.8 && r() < (hf - 0.8) * 3.6) continue;
-      const n = Math.max(2, Math.round((t.big ? 11 : 8) * leafK * (0.6 + r() * 0.8)));
+      const n = Math.max(3, Math.round((t.big ? 17 : 12) * leafK * (0.7 + r() * 0.7)));
       for (let k = 0; k < n; k++) {
-        const s = cl.s * (0.55 + r() * 0.5) / Math.sqrt(Math.max(0.55, leafK));
+        const s = cl.s * (0.8 + r() * 0.6) / Math.sqrt(Math.max(0.55, leafK));
         const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * cl.s * 0.95;
         tmp.set(w.x + Math.cos(a) * rr, w.y + (r() - 0.35) * cl.s * 0.8, w.z + Math.sin(a) * rr);
         q.setFromEuler(new THREE.Euler(r() * Math.PI, r() * Math.PI * 2, r() * Math.PI));
         leafM.push(new THREE.Matrix4().compose(tmp.clone(), q.clone(), new THREE.Vector3(s, s, s)));
-        const g = 0.8 + r() * 0.32, orange = t.big ? r() * 0.15 : 0.12 + r() * 0.25, shade = 0.78 + 0.22 * hf; // inner / lower leaves a touch darker
+        const g = 0.95 + r() * 0.2, orange = t.big ? r() * 0.15 : 0.12 + r() * 0.25, shade = 0.88 + 0.12 * hf; // inner / lower leaves a touch darker
         leafC.push(new THREE.Color(g * shade, g * shade * (0.97 - orange * 0.35), g * shade * (0.85 - orange * 0.4)));
       }
     }
@@ -121,7 +121,7 @@ export function buildDeciduous(trees: DecidTree[], leafK = 1): DecidBuild | null
   bg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); bg.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); bg.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); bg.setIndex(idx);
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), color: "#b5ada2", roughness: 0.95, metalness: 0 });
   const bark = new THREE.Mesh(bg, barkMat); bark.castShadow = true; bark.receiveShadow = true; group.add(bark);
-  const leafMat = new THREE.MeshLambertMaterial({ map: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, alphaToCoverage: true, emissive: new THREE.Color("#3a2a06") });
+  const leafMat = new THREE.MeshLambertMaterial({ map: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, emissive: new THREE.Color("#7a5612") });
   const quad = new THREE.PlaneGeometry(1, 1);
   const leaves = new THREE.InstancedMesh(quad, leafMat, leafM.length);
   leafM.forEach((m, i) => { leaves.setMatrixAt(i, m); leaves.setColorAt(i, leafC[i]!); });

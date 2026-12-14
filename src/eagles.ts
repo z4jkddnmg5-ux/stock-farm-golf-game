@@ -56,7 +56,7 @@ export const EAGLE = {
   perchDur: 26, // s on the perch per cycle
   laps: 2,
   soarSpeed: 9.5, // m/s
-  lag: 1.0, // s the second bird trails the first (~10 m: a pair flying together)
+  lag: 1.0, // s the second bird trails the first (~9 m: a pair flying together)
   dt: 0.05, // s between precomputed samples
   minAgl: 6, // m above the ground anywhere away from the tree
   treeClear: 2.5, // m above any other crown they pass over
@@ -118,7 +118,7 @@ export class EagleCycle {
   private readonly pos: Float64Array; private readonly yaw: Float64Array; private readonly pitch: Float64Array; private readonly bank: Float64Array;
   private readonly n: number;
   constructor(readonly site: EagleSite, readonly which: 0 | 1) {
-    const P = site.perch[which]!, P0 = site.perch[0]!, R = site.radius + which * 3.5, C = site.center, alt = site.alt + which * 2.2;
+    const P = site.perch[which]!, P0 = site.perch[0]!, R = site.radius - which * 3, C = site.center, alt = site.alt + which * 2.2;
     // both birds share the lead bird's entry / exit angles and angular speed, so the pair stays together lap after lap
     const out = { x: C.x - P0.x, z: C.z - P0.z }; const ol = Math.hypot(out.x, out.z) || 1; out.x /= ol; out.z /= ol;
     const R0 = site.radius;
@@ -227,6 +227,8 @@ export class EaglePair {
   state(i: 0 | 1, clock = this.clock): EagleState { return this.birds[i].state(this.tOf(i, clock)); }
   /** midpoint of the pair */
   centroid(clock = this.clock): EV3 { const a = this.birds[0].position(this.tOf(0, clock)), b = this.birds[1].position(this.tOf(1, clock)); return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 }; }
+  /** the pair's mean heading (rad) */
+  yaw(clock = this.clock): number { const a = this.state(0, clock).yaw, b = this.state(1, clock).yaw; return Math.atan2(Math.sin(a) + Math.sin(b), Math.cos(a) + Math.cos(b)); }
   /** both in the air (not perched / landing / taking off) */
   soaring(clock = this.clock): boolean { return this.birds[0].mode(this.tOf(0, clock)) === "soar" && this.birds[1].mode(this.tOf(1, clock)) === "soar"; }
   /** the clock value (inside the soar laps of both birds) where the pair's midpoint passes closest to a point */

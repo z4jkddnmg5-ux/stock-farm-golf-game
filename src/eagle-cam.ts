@@ -14,7 +14,7 @@ export const ECAM = {
   fadeOut: 0.35, // s dip to dark at the end
   fadeIn: 0.4, // s up from dark on the restored game camera
   skipFade: 0.22,
-  dist: 20, // m from the pair's midpoint to the lens
+  dist: 10, // m from the pair's midpoint to the lens (each bird ~15 % of the frame width)
   minAgl: 3, // m: the lens never comes nearer the ground than this
 } as const;
 
@@ -29,16 +29,17 @@ export class EagleCamLog {
   reset(): void { this.played = false; }
 }
 
-/** the tracking shot: beside and a little above the pair, on the far side from their tree so the tree + pond sit behind them */
-export function eagleCamPose(mid: EV3, tree: { x: number; z: number; top: number }, ground: (x: number, z: number) => number, t: number): CamPose {
-  let nx = mid.x - tree.x, nz = mid.z - tree.z; const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
-  // a slow orbit (~14 deg over the shot) for parallax
-  const a = 0.45 - t * 0.05, ca = Math.cos(a), sa = Math.sin(a);
-  const dx = nx * ca - nz * sa, dz = nx * sa + nz * ca;
-  const pos = { x: mid.x + dx * ECAM.dist, y: mid.y + 2.2, z: mid.z + dz * ECAM.dist };
+/** the tracking shot: alongside the pair at their altitude, on the outside of their circle looking in (the pond, the golden cottonwood and
+ *  the far bank behind them), a touch behind the midpoint so the lead bird and its partner both sit large in the frame */
+export function eagleCamPose(mid: EV3, yaw: number, center: { x: number; z: number }, ground: (x: number, z: number) => number, t: number): CamPose {
+  const fx = Math.cos(yaw), fz = Math.sin(yaw);
+  // outward = perpendicular to the heading, on the side away from the circle centre
+  let ox = -fz, oz = fx;
+  if (ox * (mid.x - center.x) + oz * (mid.z - center.z) < 0) { ox = -ox; oz = -oz; }
+  const back = t * 0.3 - 0.4; // drifts slowly back over the shot (parallax on the tree and the pond)
+  const pos = { x: mid.x + ox * ECAM.dist - fx * back, y: mid.y + 0.8, z: mid.z + oz * ECAM.dist - fz * back };
   pos.y = Math.max(pos.y, ground(pos.x, pos.z) + ECAM.minAgl);
-  // look at the pair, a touch low so the tree and its reflection are under them in the frame
-  const look = { x: mid.x - dx * 2, y: mid.y - 2.2, z: mid.z - dz * 2 };
+  const look = { x: mid.x + fx * 0.5, y: mid.y - 0.6, z: mid.z + fz * 1.5 };
   return { pos, look };
 }
 

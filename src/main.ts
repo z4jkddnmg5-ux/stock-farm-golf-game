@@ -1353,7 +1353,8 @@ function startEagleCam(): void {
   eagleLog.played = true;
   const site = e.pair.site, top = site.tree.y0 + site.tree.h;
   const tree = { x: site.tree.x, z: site.tree.z, top };
-  const run = new EagleCamRun((t) => eagleCamPose(e.pair.centroid(), tree, (x, z) => course.inBounds(x, z) ? course.heightAt(x, z) : course.midAt(x, z), t));
+  void tree;
+  const run = new EagleCamRun((t) => eagleCamPose(e.pair.centroid(), e.pair.yaw(), site.center, (x, z) => course.inBounds(x, z) ? course.heightAt(x, z) : course.midAt(x, z), t));
   eagle = { run, saved: world.cameraState(), moved: false };
   mode = "eagle";
   eagleUi.show();
