@@ -15,8 +15,10 @@ describe("flyover path (real hole data)", () => {
     it("hole " + c.data.hole + " " + teeId + ": stays on the hole, clears terrain + pines, follows the line tee -> pin", () => {
       const inp = flyInputFor(c, teeId);
       const p = buildFlyPath(inp);
-      expect(p.flyDur).toBeGreaterThanOrEqual(5.2); expect(p.flyDur).toBeLessThanOrEqual(7.6);
-      expect(p.total).toBeLessThanOrEqual(9.1); expect(p.total).toBeGreaterThanOrEqual(6.5);
+      const extra = c.data.hole === 8 ? FLY.beatExtra : 0; // hole 8: the eagle beat (<= ~11 s in all)
+      expect(!!p.beat).toBe(c.data.hole === 8);
+      expect(p.flyDur).toBeGreaterThanOrEqual(5.2); expect(p.flyDur).toBeLessThanOrEqual(7.6 + extra);
+      expect(p.total).toBeLessThanOrEqual(9.1 + extra); expect(p.total).toBeGreaterThanOrEqual(6.5);
       let prev = p.sample(0), maxJump = 0;
       const pinD0 = Math.hypot(prev.pos.x - inp.pin.x, prev.pos.z - inp.pin.z);
       for (let t = 0; t <= p.flyDur + 1e-9; t += 1 / 60) {
@@ -63,6 +65,22 @@ describe("flyover path (real hole data)", () => {
       }
     });
   }
+  for (const teeId of ["gold", "copper", "silver"]) it("hole 8 " + teeId + ": the eagle beat swings past the pair gliding near their tree, close and in frame", () => {
+    const c = courses.find((cc) => cc.data.hole === 8)!, inp = flyInputFor(c, teeId), p = buildFlyPath(inp), b = p.beat!;
+    expect(b).toBeTruthy();
+    expect(b.tC).toBeGreaterThan(1.5); expect(b.tC).toBeLessThan(p.flyDur - 1.5);
+    let inFrame = 0, closest = Infinity;
+    for (let t = b.tC - 1.2; t <= b.tC + 1.2; t += 0.1) {
+      const f = p.sample(t), e = inp.beat!.track(b.clock0 + t);
+      const fx = f.look.x - f.pos.x, fy = f.look.y - f.pos.y, fz = f.look.z - f.pos.z, ex = e.x - f.pos.x, ey = e.y - f.pos.y, ez = e.z - f.pos.z;
+      const cos = (fx * ex + fy * ey + fz * ez) / (Math.hypot(fx, fy, fz) * Math.hypot(ex, ey, ez));
+      if (Math.acos(cos) < (25 * Math.PI) / 180) inFrame++; // inside the 50 deg (16:9) frame, well clear of its edges
+      closest = Math.min(closest, Math.hypot(ex, ey, ez));
+    }
+    expect(inFrame).toBeGreaterThanOrEqual(20); // the pair stays near the middle of the frame through the beat
+    expect(closest).toBeLessThan(45);
+    console.log("beat", teeId, "tC", b.tC.toFixed(2), "closest", closest.toFixed(1), "total", p.total.toFixed(2));
+  });
   it("builds fast enough to start with no frame hitch (all holes and tees, worst case)", () => {
     let worst = 0;
     for (const c of courses) for (const teeId of ["gold", "copper", "silver"]) { const inp = flyInputFor(c, teeId), t0 = performance.now(); buildFlyPath(inp); worst = Math.max(worst, performance.now() - t0); }

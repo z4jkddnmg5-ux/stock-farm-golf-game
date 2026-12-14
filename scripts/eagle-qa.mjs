@@ -1,0 +1,65 @@
+// Hole 8 eagles QA: node scripts/eagle-qa.mjs <plan> [outdir]  (run under flock /tmp/stockfarm-browser.lock; BASE = a static build)
+// plan items: photo | close | perch | phone (W/H env) | fly:<t> | cam:<t>
+import { chromium } from "playwright-core";
+const out = (process.argv[3] || "/workspace/sf-eagle-qa") + "/";
+const base = process.env.BASE || "http://127.0.0.1:5511/stock-farm-golf-game/";
+const W = +(process.env.W || 1280), H = +(process.env.H || 720);
+const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: +(process.env.DPR || 1), isMobile: !!process.env.MOBILE, hasTouch: !!process.env.MOBILE });
+const page = await ctx.newPage(); page.setDefaultTimeout(240000);
+const errs = [];
+page.on("pageerror", (e) => errs.push(String(e).slice(0, 300)));
+page.on("console", (m) => { if (m.type() === "error") errs.push(m.text().slice(0, 200)); });
+await page.addInitScript(() => {
+  window.__rafq = []; window.__manual = false;
+  const orig = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (cb) => { if (window.__manual) { window.__rafq.push(cb); return 0; } return orig(cb); };
+});
+const G = (fn, arg) => page.evaluate(fn, arg);
+await page.goto(base + "?fly=" + (process.env.FLY || "0") + "&hole=8" + (process.env.Q || ""), { waitUntil: "load" });
+await page.waitForFunction(() => window.__golf && window.__golf.mode === "intro", null, { timeout: 240000 });
+await G(() => window.__golf.world.ready);
+await page.waitForTimeout(2000);
+await G(() => document.getElementById("start").click());
+await page.waitForTimeout(500);
+await G(() => { window.__manual = true; window.__now = performance.now() + 120000; });
+const warm = async (n) => { for (let i = 0; i < n; i++) await G(() => { window.__now += 1000 / 30; const q = window.__rafq.splice(0); q.forEach((cb) => cb(window.__now)); }); };
+const render = async (n = 2) => { for (let i = 0; i < n; i++) await G(() => { window.__now += 1000 / 30; const q = window.__rafq.splice(0); q.forEach((cb) => cb(window.__now)); }); };
+const snap = async (name) => { await render(3); await page.screenshot({ path: out + name + ".png" }); console.log("shot", name, JSON.stringify(await G(() => ({ mode: window.__golf.mode, cam: window.__golf.world.camera.position.toArray().map((v) => +v.toFixed(1)), eagle: window.__eagle ? window.__eagle.info : null })))); };
+const plan = (process.argv[2] || "photo").split(",");
+await warm(+(process.env.WARM || 70)); // mountains surface out of the haze over ~1.4 s of frames
+for (const p of plan) {
+  if (p === "photo" || p === "perch") {
+    await G((perch) => {
+      const w = window.__golf.world, e = w.eagles; w.eaglesRun = false;
+      if (e) e.pair.clock = perch ? 5 : e.pair.clockNear({ x: -10.9, y: 0, z: -328.3 });
+      // the user's spot: the green-side bank of the pond (last dry ground on the line green -> tree), phone-camera eye height and lens
+      const c = window.__golf.course, x = -3.3, z = -415.0, y = c.heightAt(x, z) + 1.6;
+      const V = w.camera.position.constructor;
+      w.camera.fov = 62; w.camera.updateProjectionMatrix();
+      w.showPreview(null, null);
+      w.setCamera(new V(x, y, z), new V(-10.9, c.heightAt(-10.9, -328.3) + 6.5, -328.3), true);
+      for (const id of ["hud", "controls"]) document.getElementById(id)?.style.setProperty("visibility", "hidden");
+    }, p === "photo");
+    await snap(p === "photo" ? "photo-view" : "photo-view-perched");
+  } else if (p === "close") {
+    await G(() => {
+      const w = window.__golf.world, e = w.eagles; w.eaglesRun = false;
+      e.pair.clock = e.pair.birds[0].tSoar + 6;
+      const s = e.pair.state(0), V = w.camera.position.constructor;
+      const fx = Math.cos(s.yaw), fz = Math.sin(s.yaw);
+      w.setCamera(new V(s.pos.x - fz * 4.5 + fx * 2, s.pos.y + 0.8, s.pos.z + fx * 4.5 + fz * 2), new V(s.pos.x, s.pos.y, s.pos.z), true);
+    });
+    await snap("eagle-closeup");
+  } else if (p.startsWith("fly:")) {
+    const t = +p.slice(4);
+    await G((t) => { if (!window.__fly.phase) window.__fly.replay(); window.__fly.seek ? window.__fly.seek(t) : window.__fly.advance(t); }, t);
+    await snap("flyover-" + t);
+  } else if (p.startsWith("cam:")) {
+    const t = +p.slice(4);
+    await G((t) => window.__eagle.qaPlay(t), t);
+    await snap("eaglecam-" + t);
+  }
+}
+console.log("errors:", JSON.stringify(errs));
+await browser.close();

@@ -1,4 +1,9 @@
 // Three.js world: real Stock Farm 18-hole terrain, surfaces, lidar pines, Bitterroot backdrop, golden-hour light.
+import { EaglePair, eagleSite, isDeciduous, markDeciduous } from "./eagles";
+import { EagleModel } from "./eagle-model";
+import { buildDeciduous } from "./cottonwood";
+import { REFLECT_LAYER, mirrorLayers, pondMirror } from "./pond-mirror";
+import type { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import * as THREE from "three";
 import { buildCartPaths } from "./cartpaths";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -312,6 +317,7 @@ export class World {
       return Promise.all(mtn.texPaths.map((p) => this.shared.get(p)?.done));
     }).then(() => mtn.reveal()));
     this.buildTrees();
+    this.buildWildlife();
     this.buildVeg();
     this.buildTurfBlades();
     this.buildTeeMarkers();
@@ -322,6 +328,8 @@ export class World {
     if (this.holeH) this.beadMat.uniforms.uScale!.value = this.holeH;
     this.buildWater();
     const cart = buildCartPaths(course); if (cart) this.hole.add(cart);
+    this.tagReflect();
+    if (this.mirror) this.deferred.push(Promise.all(this.deferred.slice()).then(() => { if (this.course === course) this.tagReflect(); }));
     this.clearTracer();
     this.showPreview(null, null);
     // first-load gate = terrain, turf, trees, atlases (this.loads); mountains + hero pines (this.deferred) finish behind the card
@@ -353,6 +361,8 @@ export class World {
     this.gSdfTex?.dispose(); this.gSdfTex = null;
     this.cutTex?.dispose(); this.cutTex = null; this.fwField = null;
     this.vegChunks = [];
+    this.eagles = null; // their meshes / materials went with this.hole
+    if (this.mirror) { this.mirror.getRenderTarget().dispose(); this.mirror = null; }
     this.turf = null;
     for (const p of this.particles) { this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); }
     this.particles = [];
@@ -362,16 +372,40 @@ export class World {
     const c = this.course, s = c.data.surface;
     const wi = SURFACES.indexOf("water");
     const pos: number[] = [];
+    // hole 8: the still pond under the eagles' cottonwood is a mirror (desktop / tablet) or calm sky-tinted water (phones)
+    const pond = c.data.hole === 8 ? { u0: -70, u1: 80, v0: 285, v1: 450 } : null;
+    const inPond = (u: number, v: number) => !!pond && u > pond.u0 && u < pond.u1 && v > pond.v0 && v < pond.v1;
+    const pondCells: { u: number; v: number; e: number }[] = [];
+    const mirrorOn = !!pond && this.quality.tier !== "phone" && this.quality.tier !== "low";
+    const calm: number[] = [];
     for (let j = 0; j < s.nv; j++) for (let i = 0; i < s.nu; i++) {
       if (c.classes[j * s.nu + i] !== wi) continue;
       const u = s.u0 + i * s.step, v = s.v0 + j * s.step, e = s.step;
+      if (inPond(u, v)) {
+        if (mirrorOn) { pondCells.push({ u, v, e }); continue; }
+        const h = (x: number, vv: number) => c.heightAt(x, -vv) + 0.07;
+        calm.push(u, h(u, v), -v, u + e, h(u + e, v), -v, u, h(u, v + e), -(v + e), u + e, h(u + e, v), -v, u + e, h(u + e, v + e), -(v + e), u, h(u, v + e), -(v + e));
+        continue;
+      }
       const h = (x: number, vv: number) => c.heightAt(x, -vv) + 0.07;
       const a = [u, h(u, v), -v], b = [u + e, h(u + e, v), -v], cc = [u, h(u, v + e), -(v + e)], d = [u + e, h(u + e, v + e), -(v + e)];
       pos.push(...a, ...b, ...cc, ...b, ...d, ...cc);
     }
+    if (!this.waterNormal) this.waterNormal = this.rippleTexture();
+    this.mirror = null;
+    if (pondCells.length) {
+      const level = c.heightAt(-4, -356) + 0.07;
+      const hi = this.quality.tier === "desktop";
+      this.mirror = pondMirror(pondCells, level, this.waterNormal, hi ? [1024, 576] : [640, 360]);
+      this.hole.add(this.mirror);
+    }
+    if (calm.length) {
+      const g2 = new THREE.BufferGeometry(); g2.setAttribute("position", new THREE.Float32BufferAttribute(calm, 3)); g2.computeVertexNormals();
+      const m2 = new THREE.MeshStandardMaterial({ color: "#3c6878", roughness: 0.02, metalness: 0.0, transparent: true, opacity: 0.95, envMapIntensity: 3.0, normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.05, 0.05) });
+      const w2 = new THREE.Mesh(g2, m2); w2.receiveShadow = true; this.hole.add(w2);
+    }
     if (!pos.length) return;
     const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
-    if (!this.waterNormal) this.waterNormal = this.rippleTexture();
     const mat = new THREE.MeshStandardMaterial({ color: "#2d5868", roughness: 0.05, metalness: 0.0, transparent: true, opacity: 0.9, envMapIntensity: 2.6, normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.35, 0.35) });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
@@ -379,6 +413,47 @@ export class World {
   }
 
   private waterNormal: THREE.Texture | null = null;
+  private mirror: Reflector | null = null;
+  /** what the hole 8 pond mirror draws: sky, mountains, terrain and trees, the cottonwood + eagles (never turf blades / vegetation fields) */
+  private tagReflect(): void {
+    if (!this.mirror) return;
+    this.scene.traverse((o) => {
+      const im = o as THREE.InstancedMesh;
+      if (!(o as THREE.Mesh).isMesh || o === this.mirror) return;
+      if (im.isInstancedMesh && im.count > 2500) return;
+      o.layers.enable(REFLECT_LAYER);
+    });
+  }
+  /** hole 8: the resident bald eagle pair (null on every other hole) */
+  eagles: { pair: EaglePair; models: EagleModel[] } | null = null;
+  /** QA / cutaways: false freezes the eagles' clock (their pose still follows it) */
+  eaglesRun = true;
+  /** hole 8 wildlife: the golden cottonwood + small golden trees on the pond's far bank, and the eagle pair that lives in it */
+  private buildWildlife(): void {
+    const c = this.course;
+    const decid = markDeciduous(c);
+    if (!decid.length) return;
+    const lowTier = this.quality.tier === "phone" || this.quality.tier === "low";
+    const d = buildDeciduous(decid, lowTier ? 0.55 : 1);
+    if (d) this.hole.add(d.group);
+    const site = eagleSite(c);
+    if (!site) return;
+    const pair = new EaglePair(site);
+    pair.clock = 8; // perched when the hole opens; first take-off ~18 s later
+    const models = [new EagleModel(1), new EagleModel(2)];
+    for (const m of models) this.hole.add(m.root);
+    this.eagles = { pair, models };
+    this.poseEagles();
+  }
+  private poseEagles(): void {
+    const e = this.eagles; if (!e) return;
+    const cp = this.camera.position;
+    e.models.forEach((m, i) => {
+      const s = e.pair.state(i as 0 | 1);
+      m.apply(s, this.time);
+      m.root.visible = Math.hypot(s.pos.x - cp.x, s.pos.z - cp.z) < 900; // far off: nothing to see at 2 m
+    });
+  }
   /** Tileable wind-ripple normal map for the real ponds (shared; scrolled in update()). */
   private rippleTexture(): THREE.Texture {
     const N = 128, cv = document.createElement("canvas"); cv.width = cv.height = N;
@@ -1074,7 +1149,7 @@ export class World {
       const along = rx * q.dx + rz * q.dz, lat = Math.abs(-rx * q.dz + rz * q.dx);
       return !(along > -2 && along < 20 && lat < t.r * 0.9 + 1.6);
     });
-    const near = c.trees.filter(clear);
+    const near = c.trees.filter((t) => !isDeciduous(t) && clear(t)); // hole 8's golden cottonwood clump is drawn by buildWildlife()
     const all = [...near, ...c.farTrees.filter(clear)];
     // per-tree colour families: dark blue-green ponderosa, olive, sun-warmed
     const fam = [[0.86, 0.94, 0.9], [1.0, 1.0, 0.84], [1.08, 1.0, 0.86]];
@@ -1863,6 +1938,8 @@ export class World {
       if (this.carryT > 4) { this.carryRing.visible = false; this.carryT = -1; }
     }
     if (this.waterNormal) { this.waterNormal.offset.set(this.time * 0.006, this.time * 0.0045); }
+    if (this.eagles) { if (this.eaglesRun) this.eagles.pair.clock += dt; this.poseEagles(); }
+    if (this.mirror) mirrorLayers(this.mirror, this.camera, this.time);
     this.tracer.update(this.camera, dt, this.inFlight);
   }
   render(): void {

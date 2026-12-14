@@ -5,6 +5,7 @@
 // tee, steady cruise, gentle ease into the green; then a short dip to dark hands over to the normal tee camera.
 
 import type { Course } from "./course";
+import { EaglePair, eagleSite } from "./eagles";
 
 export interface FlyV3 { x: number; y: number; z: number }
 export interface FlyPose { pos: FlyV3; look: FlyV3 }
@@ -20,6 +21,16 @@ export interface FlyCourseInput {
   trees: FlyTree[];
   /** traced fairway (satellite surfaces): bends the line through the middle of the real fairway between the sparse centreline vertices */
   isFairway?(x: number, z: number): boolean;
+  /** hole 8: a beat that swings past the resident eagle pair gliding near their cottonwood (src/eagles.ts) */
+  beat?: FlyBeat;
+}
+export interface FlyBeat {
+  /** the eagles' tree (horizontal position) */
+  tree: { x: number; z: number };
+  /** the pair's midpoint at an eagle-clock value */
+  track(clock: number): FlyV3;
+  /** the eagle-clock value at which the pair passes closest to a point (while soaring) */
+  clockNear(p: FlyV3): number;
 }
 
 export const FLY = {
@@ -42,6 +53,9 @@ export const FLY = {
   fadeOut: 0.4, // s dip to dark
   fadeIn: 0.5, // s up from dark on the tee camera
   skipFade: 0.24, // s dip to dark after a skip
+  beatExtra: 2.0, // s the eagle beat adds to the fly-in
+  beatDist: 40, // m: the line swings toward the eagles' tree until it passes about this far from it
+  beatShift: 28, // m: most it leaves the traced line for the beat
 } as const;
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -86,6 +100,8 @@ export interface FlyPath {
   len: number; camEnd: number;
   sample(t: number): FlyPose;
   /** what the start / rest search chose (and the close-canopy share of its opening and closing frames) */
+  /** the eagle beat: set the eagles' clock to clock0 when the fly-in starts; the camera passes them at tC s */
+  beat?: { clock0: number; tC: number; dur: number };
   report: { back: number; agl0: number; endD: number; endLat: number; endPitch: number; canopyStart: number; canopyEnd: number; /** deg the pin sits below the closing view's axis */ pinBelowAxis: number; /** share of the closing frame showing the low-detail valley beyond the hole */ valleyEnd: number };
 }
 
@@ -98,7 +114,15 @@ export function flyInputFor(course: Course, teeId: string): FlyCourseInput {
     ground: (x, z) => course.heightAt(x, z),
     trees: [...course.trees, ...course.farTrees],
     isFairway: (x, z) => course.surfaceAt(x, z) === "fairway",
+    beat: eagleBeat(course),
   };
+}
+/** hole 8's eagle beat input (undefined elsewhere): the same pair (same clock) the scene flies */
+export function eagleBeat(course: Course): FlyBeat | undefined {
+  const site = eagleSite(course);
+  if (!site) return undefined;
+  const pair = new EaglePair(site);
+  return { tree: { x: site.tree.x, z: site.tree.z }, track: (c) => pair.centroid(c), clockNear: (p) => pair.clockNear(p) };
 }
 
 /** Build the fly-in for one hole from its real data. */
@@ -172,6 +196,18 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
         pts[i]!.x = sh[i]!.x - tz * endLat * w; pts[i]!.z = sh[i]!.z + tx * endLat * w;
       }
     }
+    // hole 8 eagle beat: the line swings out toward the eagles' tree around its closest pass (smooth, and never more than FLY.beatShift off the line)
+    let beatS = -1;
+    if (c.beat) {
+      const bt = c.beat.tree; let iC = 0, dC = Infinity;
+      for (let i = 0; i < n; i++) { const d = Math.hypot(pts[i]!.x - bt.x, pts[i]!.z - bt.z); if (d < dC) { dC = d; iC = i; } }
+      const amt = clamp(dC - FLY.beatDist, 0, FLY.beatShift);
+      if (amt > 0 && iC > 5 && iC < n - 5) {
+        const sC = s[iC]!, ux = (bt.x - pts[iC]!.x) / dC, uz = (bt.z - pts[iC]!.z) / dC;
+        for (let i = 0; i < n; i++) { const w = 1 - smooth01(0, 75, Math.abs(s[i]! - sC)); pts[i]!.x += ux * amt * w; pts[i]!.z += uz * amt * w; }
+      }
+      beatS = sC0(pts, bt) - 75; // a little before the closest pass: the pair is ahead-left, the tree beyond them
+    }
     // keep every sample on the hole
     for (const p of pts) { p.x = clamp(p.x, b.minX + m, b.maxX - m); p.z = clamp(p.z, b.minZ + m, b.maxZ - m); }
     s = arc();
@@ -230,8 +266,11 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
     for (let i = 0; i < n; i++) { xs[i] = pts[i]!.x; zs[i] = pts[i]!.z; }
     const at = (arr: Float64Array, d: number): number => interp(s, arr, d);
     // velocity profile (as the VR flyover): ease off the tee, cruise, ease into the green, integrated into a distance table
-    const flyDur = clamp(4.6 + camEnd / 170, 5.2, 7.6);
-    const K = 512, vel = (u: number) => 0.22 + 0.78 * smooth01(0.0, 0.3, u) - 0.74 * smooth01(0.66, 1.0, u);
+    const beatOn = beatS > 0 && beatS < camEnd - 30;
+    const flyDur = clamp(4.6 + camEnd / 170, 5.2, 7.6) + (beatOn ? FLY.beatExtra : 0);
+    // (beat: the camera slows right down as it passes the eagles)
+    const uB = beatOn ? arcAt(pts, beatS) / camEnd : -1;
+    const K = 512, vel = (u: number) => (0.22 + 0.78 * smooth01(0.0, 0.3, u) - 0.74 * smooth01(0.66, 1.0, u)) * (beatOn ? 1 - 0.7 * (1 - smooth01(0, 0.2, Math.abs(u - uB))) : 1);
     const cum = new Float64Array(K + 1);
     for (let k = 1; k <= K; k++) cum[k] = cum[k - 1]! + (vel((k - 1) / K) + vel(k / K)) / 2;
     const ease = (u: number): number => { const t = clamp(u, 0, 1) * K, k = Math.floor(t); return k >= K ? 1 : (cum[k]! + (cum[k + 1]! - cum[k]!) * (t - k)) / cum[K]!; };
@@ -242,12 +281,46 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
       const h = clamp(0.5 + (0.5 * (bb - a2)) / sm, 0, 1);
       return clamp(bb + (a2 - bb) * h - sm * h * (1 - h), 0, len);
     };
-    const sample = (t: number): FlyPose => {
+    const base = (t: number): FlyPose => {
       const d = camEnd * ease(t / flyDur);
       const L = lookS(d);
       return { pos: { x: at(xs, d), y: at(ys, d), z: at(zs, d) }, look: { x: at(xs, L), y: at(ly2, L), z: at(zs, L) } };
     };
-    return { flyDur, total: flyDur + FLY.hold + FLY.fadeOut + FLY.fadeIn, xs, ys, zs, gy, ly: ly2, len, camEnd, sample, report: { back, agl0, endD, endLat, endPitch, canopyStart: 0, canopyEnd: 0, pinBelowAxis: ((pinPitch - aimPitch) * 180) / Math.PI, valleyEnd: 0 } };
+    // the beat: when the camera passes the tree, the look swings onto the gliding pair, then back down the hole
+    let beat: FlyPath["beat"];
+    if (beatOn && c.beat) {
+      const dB = arcAt(pts, beatS);
+      let lo = 0, hi = flyDur; for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (camEnd * ease(mid / flyDur) < dB) lo = mid; else hi = mid; }
+      // centre the beat on the slowest moment of the pass
+      let tC = (lo + hi) / 2, vMin = Infinity;
+      for (let t = Math.max(0.5, tC - 1.2); t <= Math.min(flyDur - 2.2, tC + 1.2); t += 0.05) { const a = base(t).pos, b2 = base(t + 0.05).pos; const v = Math.hypot(b2.x - a.x, b2.z - a.z); if (v < vMin) { vMin = v; tC = t; } }
+      const cam = base(tC).pos, bt = c.beat.tree;
+      // the pair should be between the lens and their tree (the tree, the pond and the Bitterroots behind them)
+      // (and a little ahead of the camera: the view keeps looking forward, toward the green)
+      const pl = Math.hypot(pin.x - cam.x, pin.z - cam.z) || 1;
+      const want = { x: cam.x + (bt.x - cam.x) * 0.45 + ((pin.x - cam.x) / pl) * 30, y: cam.y - 2, z: cam.z + (bt.z - cam.z) * 0.45 + ((pin.z - cam.z) / pl) * 30 };
+      beat = { clock0: c.beat.clockNear(want) - tC, tC, dur: 3.4 };
+    }
+    const sample = (t: number): FlyPose => {
+      const p = base(t);
+      if (!beat || !c.beat) return p;
+      const w = smooth01(beat.tC - beat.dur / 2 - 0.9, beat.tC - beat.dur / 2 + 0.5, t) * (1 - smooth01(beat.tC + beat.dur / 2 - 0.5, beat.tC + beat.dur / 2 + 0.9, t)) * (1 - smooth01(flyDur - 1.5, flyDur - 0.45, t)); // back on the pin before the camera comes to rest
+      if (w <= 0) return p;
+      const e = c.beat.track(beat.clock0 + t);
+      // aim a touch below the birds so the pond and the tree sit under them in the frame
+      // never swing round past side-on: the look keeps a forward share toward the pin
+      const tpx = pin.x - p.pos.x, tpz = pin.z - p.pos.z, tpl = Math.hypot(tpx, tpz) || 1;
+      let ww = w, look = p.look;
+      for (let k = 0; k < 8; k++) {
+        const lx = p.look.x + (e.x - p.look.x) * ww, ly = p.look.y + (e.y - 1.5 - p.look.y) * ww, lz = p.look.z + (e.z - p.look.z) * ww;
+        const fx = lx - p.pos.x, fz = lz - p.pos.z, fl = Math.hypot(fx, fz) || 1;
+        look = { x: lx, y: ly, z: lz };
+        if ((fx * tpx + fz * tpz) / (fl * tpl) > 0.2) break;
+        ww *= 0.7;
+      }
+      return { pos: p.pos, look };
+    };
+    return { flyDur, total: flyDur + FLY.hold + FLY.fadeOut + FLY.fadeIn, xs, ys, zs, gy, ly: ly2, len, camEnd, sample, beat, report: { back, agl0, endD, endLat, endPitch, canopyStart: 0, canopyEnd: 0, pinBelowAxis: ((pinPitch - aimPitch) * 180) / Math.PI, valleyEnd: 0 } };
   };
 
   // opening: the farthest / lowest start whose first frame is not filled by close canopy (a tee cut into the woods starts higher, over the crowns)
@@ -285,6 +358,14 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
   return fin;
 }
 
+/** arc length (m) along pts at sample index-like distance: helpers for the beat */
+function sC0(pts: { x: number; z: number }[], p: { x: number; z: number }): number {
+  // arc length of the point of pts closest to p
+  let a = 0, best = Infinity, bs = 0;
+  for (let i = 0; i < pts.length; i++) { if (i > 0) a += Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.z - pts[i - 1]!.z); const d = Math.hypot(pts[i]!.x - p.x, pts[i]!.z - p.z); if (d < best) { best = d; bs = a; } }
+  return bs;
+}
+function arcAt(_pts: { x: number; z: number }[], s: number): number { return s; }
 function interp(s: Float64Array, arr: Float64Array, d: number): number {
   const n = arr.length;
   if (d <= 0) return arr[0]!;
