@@ -194,7 +194,7 @@ body[data-mode="range"] .hole .caret, body[data-mode="putting"] .hole .caret { d
 .gp-card:active { transform: scale(0.97); }
 
 /* ---------- menus on phones: safe-area padding, scroll instead of clipping, compact on short screens ---------- */
-.overlay { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+.overlay { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; align-items: safe center;
   padding: max(16px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
 .overlay > .card { margin: auto; flex-shrink: 0; }
 @media (max-height: 760px) {
@@ -215,26 +215,31 @@ body[data-mode="range"] .hole .caret, body[data-mode="putting"] .hole .caret { d
   #intro .how li { padding: 4px 5px; }
 }
 
-/* menu on a phone held sideways: two columns so nothing scrolls off the short screen */
+/* menu on a phone held sideways: two columns so the whole card fits 667×375 and 844×390 */
 .im-a, .im-b { display: contents; }
 @media (orientation: landscape) and (max-height: 520px) {
-  #intro .card { width: min(800px, 100%); display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; align-items: center; padding: 12px 16px 10px; border-radius: 16px; }
+  .overlay { padding: 6px 8px; align-items: center; }
+  #intro .card { width: min(860px, 100%); max-height: 100%; display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; align-items: center; padding: 8px 12px 7px; border-radius: 14px; }
   #intro .im-a, #intro .im-b { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
-  #intro .crest { width: 34px; height: 34px; font-size: 12px; margin-bottom: 2px; border-width: 1.5px; }
-  #intro h1 { font-size: 21px; margin: 0; }
-  #intro .sub { font-size: 9px; margin-bottom: 8px; }
-  #intro .golfer-pick { margin-bottom: 8px; }
-  #intro .gp-label { margin-bottom: 4px; }
-  #intro .gp-card { padding: 5px 7px; }
-  #intro .gp-card .gp-crest { width: 26px; height: 26px; font-size: 11px; }
-  #intro .gp-card b { font-size: 12px; }
-  #intro .tees { margin-bottom: 0; }
-  #intro .tee-chip { padding: 5px 4px; font-size: 13px; }
-  #intro .cta { padding: 10px; font-size: 15px; }
-  #intro .row2 { margin-top: 6px; }
-  #intro .ghost { padding: 7px 5px; font-size: 13px; }
-  #intro .mull-note { margin-top: 6px; font-size: 10px; }
-  #intro .how { margin-top: 6px; font-size: 10px; gap: 3px; }
-  #intro .how li { padding: 3px 4px; }
-  #intro .link { margin-top: 4px; }
+  #intro .crest { width: 28px; height: 28px; font-size: 11px; margin-bottom: 1px; border-width: 1.5px; }
+  #intro h1 { font-size: 18px; margin: 0; line-height: 1.1; }
+  #intro .sub { font-size: 9px; margin: 1px 0 6px; letter-spacing: 0.06em; }
+  #intro .golfer-pick { margin: 0 0 6px; }
+  #intro .gp-label { margin-bottom: 3px; font-size: 9px; }
+  #intro .gp-row { grid-template-columns: 1fr 1fr; gap: 4px; }
+  #intro .gp-card { padding: 3px 6px; column-gap: 6px; border-radius: 8px; min-width: 0; }
+  #intro .gp-card .gp-crest { width: 22px; height: 22px; font-size: 10px; }
+  #intro .gp-card b { font-size: 11px; line-height: 1.15; }
+  #intro .gp-card small { font-size: 9px; line-height: 1.15; }
+  #intro .tees { margin-bottom: 0; gap: 5px; }
+  #intro .tee-chip { padding: 3px 3px; font-size: 12px; border-radius: 8px; }
+  #intro .tee-chip small { font-size: 9px; }
+  #intro .cta { padding: 7px; font-size: 14px; border-radius: 10px; }
+  #intro .row2 { margin-top: 4px; gap: 6px; }
+  #intro .ghost { padding: 5px 6px; font-size: 12px; min-width: 0; line-height: 1.15; }
+  #intro .ghost small { font-size: 8px; line-height: 1.2; }
+  #intro .mull-note { margin: 4px 0 0; font-size: 10px; }
+  #intro .how { margin-top: 4px; font-size: 10px; gap: 3px; }
+  #intro .how li { padding: 2px 4px; }
+  #intro .link { margin-top: 2px; font-size: 11px; }
 }

@@ -48,8 +48,10 @@ for (const prof of profs) {
         const r = await G(([at, cam]) => {
           const g = window.__golf, p = g.golfer();
           p.preview(isNaN(+at) ? at : +at);
-          const C = { face: [[0, 1.0, 4.2], [0, 0.95, 0.2]], dtl: [[-4.6, 1.25, 0.35], [0, 0.9, 0.35]], close: [[0.75, 1.62, 1.25], [0.05, 1.5, 0.05]], hands: [[0.5, 1.05, 1.6], [0, 0.75, 0.35]], back: [[2.6, 1.6, -2.6], [0, 1.0, 0.3]], portrait: [[0.05, 0.95, 1.45], [0, 1.5, 0.3]], portrait34: [[0.95, 1.02, 1.15], [0, 1.5, 0.3]] }[cam || "face"];
-          if (C) { const T = p.matrixWorld; const V = (a) => new (p.position.constructor)(a[0], a[1], a[2]).applyMatrix4(T); g.world.setCamera(V(C[0]), V(C[1]), true); }
+          const C = { face: null, dtl: [[-4.6, 1.25, 0.35], [0, 0.9, 0.35]], close: null, hands: [[0.5, 1.05, 1.6], [0, 0.75, 0.35]], back: [[2.6, 1.6, -2.6], [0, 1.0, 0.3]], portrait: null, portrait34: [[0.95, 1.02, 1.15], [0, 1.5, 0.3]] }[cam || "face"];
+          if (C === null || cam === "portrait" || cam === "face" || cam === "close" || !cam) {
+            const fr = p.faceCamera(); g.world.setCamera(fr.pos, fr.look, true);
+          } else if (C) { const T = p.matrixWorld; const V = (a) => new (p.position.constructor)(a[0], a[1], a[2]).applyMatrix4(T); g.world.setCamera(V(C[0]), V(C[1]), true); }
           const h = p.clubHeadWorld(); return { phase: p.anim.phase, t: p.anim.time, head: [h.x, h.y, h.z], ball: g.ball, miss: p.impactMiss, imp: p.meta.clips };
         }, [at, cam]);
         await settle(1500); await snap("pose-" + at + "-" + (cam || "face") + "-" + (await G(() => window.__golf.clubId)) + "-" + (await G(() => window.__golf.golferId))); console.log("  pose", at, JSON.stringify(r));
