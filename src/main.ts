@@ -579,16 +579,12 @@ function clearAddressCam(cf0: { pos: THREE.Vector3; look: THREE.Vector3 }, dir: 
   const rx = -dir.z, rz = dir.x;
   const L = Math.min(Math.max(lookDist, 25), 110);
   const trees = [...course.trees, ...course.farTrees].filter((t) => Math.hypot(t.x - ball.x, t.z - ball.z) < L * 0.7 + 14);
-  // iron / wedge shots: the landing ring is close and the stance is tight to the ball, so slide the camera to the right of the line (up to 1 m); the
-  // golfer (left of the ball) then sits left of the arc and the arc leans away from him towards the ring
-  const sh = Math.min(1, Math.max(0, (170 - lookDist) / 110));
-  const cands0 = [
-    { b: 5.0, u: 2.3, s: -0.5, pen: 0 }, { b: 4.0, u: 2.1, s: -0.5, pen: 0.03 }, { b: 5.0, u: 3.0, s: -0.5, pen: 0.06 },
-    { b: 5.0, u: 2.3, s: 0.9, pen: 0.08 }, { b: 5.0, u: 2.3, s: -1.7, pen: 0.08 },
-    { b: 3.6, u: 2.9, s: 0.9, pen: 0.14 }, { b: 3.6, u: 2.9, s: -1.7, pen: 0.14 },
-    { b: 5.2, u: 3.3, s: -0.45, pen: 0.2 }, { b: 5.2, u: 3.3, s: 1.7, pen: 0.24 }, { b: 5.2, u: 3.3, s: -2.6, pen: 0.24 },
+  // the camera always stands exactly on the target line (ball -> aim): no side slide for short shots, no lateral nudge. Only distance and
+  // height vary, and only when real pines would otherwise fill the lens.
+  const cands = [
+    { b: 5.0, u: 2.3, s: 0, pen: 0 }, { b: 4.0, u: 2.1, s: 0, pen: 0.03 }, { b: 5.0, u: 3.0, s: 0, pen: 0.06 },
+    { b: 3.6, u: 2.9, s: 0, pen: 0.14 }, { b: 5.2, u: 3.3, s: 0, pen: 0.2 }, { b: 6.5, u: 3.6, s: 0, pen: 0.26 },
   ];
-  const cands = cands0.map((c) => ({ ...c, s: c.s + sh }));
   const inCrown = (x: number, y: number, z: number, grow: number): boolean => {
     for (const tr of trees) {
       if (Math.abs(tr.x - x) > tr.r * 2 + 3 || Math.abs(tr.z - z) > tr.r * 2 + 3) continue;
@@ -873,9 +869,9 @@ function tick(dt: number): void {
   }
 }
 
-interface FlightCam { side: number; back: number; up: number }
+interface FlightCam { side: number; back: number; up: number } // side is always 0: the camera never leaves the target line
 let flightCam: FlightCam | null = null;
-/** Camera for a full shot in the air: behind the ball along the aim line, raised, and offset sideways (positive = right). */
+/** Camera for a full shot in the air: directly behind the ball on the target line (no lateral offset), raised, looking down the line. */
 function flightCamAt(p: V3, o: V3, fc: FlightCam, rolled: boolean): THREE.Vector3 {
   const dl = aimDir(yaw);
   const carry = shot ? shot.carry : 100;
@@ -887,16 +883,13 @@ function flightCamAt(p: V3, o: V3, fc: FlightCam, rolled: boolean): THREE.Vector
   const cy = rolled ? Math.max(gnd + 2.5, p.y + 3.5) : Math.max(o.y + (5 + back * 0.18) * fc.up, gnd + 2.5);
   return new THREE.Vector3(cx, cy, cz);
 }
-/** Real pines stand on the tee boxes: choose, once per shot, the offset side / distance / height whose camera is not inside a tree and
- *  whose sight line to the ball stays clear (the sideways offset itself is what makes the arc's curve visible, so straight-behind is the last resort). */
+/** Real pines stand on the tee boxes: choose, once per shot, the distance / height (never a lateral offset) whose camera is not inside a tree and
+ *  whose sight line to the ball stays clear. */
 function pickFlightCam(r: ShotResult, o: V3): FlightCam {
   const cands: (FlightCam & { pen: number })[] = [
-    { side: 0.28, back: 1, up: 1, pen: 0 }, { side: -0.28, back: 1, up: 1, pen: 0.04 },
-    { side: 0.28, back: 1, up: 1.7, pen: 0.1 }, { side: -0.28, back: 1, up: 1.7, pen: 0.14 },
-    { side: 0.16, back: 1, up: 1, pen: 0.12 }, { side: -0.16, back: 1, up: 1, pen: 0.16 },
-    { side: 0.28, back: 0.7, up: 1, pen: 0.2 }, { side: -0.28, back: 0.7, up: 1, pen: 0.24 },
-    { side: 0.16, back: 1, up: 1.7, pen: 0.3 }, { side: -0.16, back: 1, up: 1.7, pen: 0.34 },
-    { side: 0, back: 1, up: 1.7, pen: 0.6 }, { side: 0, back: 1, up: 1, pen: 0.8 },
+    { side: 0, back: 1, up: 1, pen: 0 }, { side: 0, back: 1, up: 1.7, pen: 0.1 },
+    { side: 0, back: 0.7, up: 1, pen: 0.2 }, { side: 0, back: 0.7, up: 1.7, pen: 0.3 },
+    { side: 0, back: 1.3, up: 2.2, pen: 0.4 },
   ];
   const land = r.events.find((e) => e.type === "land");
   const tl = land ? land.t : r.duration;
@@ -959,7 +952,7 @@ function flightTick(dt: number): void {
     const dir = aimDir(yaw);
     world.setCamera(new THREE.Vector3(p.x - dir.x * 2.8, course.heightAt(p.x - dir.x * 2.8, p.z - dir.z * 2.8) + 1.05, p.z - dir.z * 2.8), new THREE.Vector3(p.x + dir.x * 2, p.y, p.z + dir.z * 2), false, 3);
   } else if (shotT > 0.42) { // hold the address view through impact, then stay with the ball
-    // elevated down-the-line view, set off to the side of the target line: the arc's curve shows against the sky near the apex
+    // elevated down-the-line view, always on the target line behind the ball
     const o = samplePath(r, 0);
     if (!flightCam) flightCam = pickFlightCam(r, o);
     const rolled = landedAt >= 0;

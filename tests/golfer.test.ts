@@ -191,6 +191,17 @@ describe("Golfer (no WebGL)", () => {
     const c = thirdPersonCam({ x: 0, y: 0, z: 0 }, { x: 0, z: -1 }, "driver", () => 0, 200);
     expect(c.pos.z).toBeGreaterThan(4); expect(c.look.z).toBeLessThan(-20);
   });
+  it("address camera is exactly on the target line behind the ball for every club and aim, never to either side", () => {
+    for (const cat of CLUB_CATS) for (const yaw of [0, 0.6, -1.3, 2.4, Math.PI]) {
+      const dir = { x: Math.sin(yaw), z: -Math.cos(yaw) }, ball = { x: 12, y: 3, z: -7 };
+      const c = thirdPersonCam(ball, dir, cat, () => 3, 150);
+      const dx = c.pos.x - ball.x, dz = c.pos.z - ball.z;
+      expect(Math.abs(dx * -dir.z + dz * dir.x)).toBeLessThan(1e-9); // lateral offset from the aim line
+      expect(dx * dir.x + dz * dir.z).toBeLessThan(-3.5);              // behind the ball
+      const lx = c.look.x - ball.x, lz = c.look.z - ball.z;
+      expect(Math.abs(lx * -dir.z + lz * dir.x)).toBeLessThan(1e-9); // looks straight down the line
+    }
+  });
   it("frames a face from the front and below the brim, not from behind the head", () => {
     const head = new THREE.Vector3(2, 1.45, -4);
     const front = new THREE.Vector3(0, 0, 1);

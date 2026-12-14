@@ -170,12 +170,12 @@ export function layerWeights(s: Sample): [number, number, number] {
 
 // ---------------- camera ----------------
 export interface CamFrame { pos: THREE.Vector3; look: THREE.Vector3 }
-/** Classic behind-the-golfer view: camera on the target line behind the ball, nudged so the golfer (left of the ball for a
- *  righty) sits just left of centre and the ball, line and landing area stay open. dir = aim direction (unit, xz). */
+/** Classic behind-the-golfer view: camera exactly on the target line behind the ball (no lateral offset; the golfer
+ *  stands just left of the ball for a righty so he sits left of centre and the ball, line and landing area stay open). dir = aim direction (unit, xz). */
 export function thirdPersonCam(ball: { x: number; y: number; z: number }, dir: { x: number; z: number }, cat: ClubCat, groundAt: (x: number, z: number) => number, lookDist: number): CamFrame {
   const rx = -dir.z, rz = dir.x;
   const putt = cat === "putter";
-  const back = putt ? 3.9 : 5.4, up = putt ? 1.6 : 1.85, side = putt ? -0.1 : -0.35;
+  const back = putt ? 3.9 : 5.0, up = putt ? 1.6 : 1.85, side = 0; // exactly on the target line, never to either side
   const cx = ball.x - dir.x * back + rx * side, cz = ball.z - dir.z * back + rz * side;
   const cy = Math.max(ball.y + up, groundAt(cx, cz) + 1.2);
   const ld = putt ? Math.min(Math.max(lookDist, 2), 6) : Math.max(25, lookDist);
