@@ -14,12 +14,15 @@ for (const h of holes) for (let attempt = 0; attempt < 2; attempt++) { const b =
   const page = await ctx.newPage(); const errs = [];
   page.on("console", (m) => { if (m.type() === "error") errs.push(m.text()); });
   page.on("pageerror", (e) => errs.push(String(e)));
-  await page.goto(base + "?demo=tee&hole=" + h, { waitUntil: "networkidle", timeout: 240000 });
+  await page.goto(base + "?demo=tee&hole=" + h + (process.env.VRQ_Q ? "&" + process.env.VRQ_Q : ""), { waitUntil: "networkidle", timeout: 240000 });
   await page.waitForFunction(() => window.__golf && window.__golf.world && window.__golf.course && window.__golf.mode === "aim", null, { timeout: 240000 });
+  // mountains + hero pines stream in behind the loading card (world.ready covers them): never shoot the pre-reveal haze silhouette
+  await page.evaluate(() => Promise.race([window.__golf.world.ready, new Promise((r) => setTimeout(r, 180000))]));
   await page.waitForTimeout(2500);
   await page.evaluate(() => { for (const id of ["hud", "controls", "side"]) { const e = document.getElementById(id); if (e) e.style.display = "none"; } document.querySelectorAll(".toast,.banner,.card,.overlay,.modal,.panel,header,nav").forEach((e) => { e.style.display = "none"; }); });
   const P = paths[h];
-  for (const f of fr) {
+  // the first take on a fresh page can lose to the intro camera: run it twice and keep only the second
+  for (const [fi, f] of [fr[0], ...fr].entries()) {
     const k = Math.max(0, Math.min(P.length - 1, Math.round(Number(f) * P.length)));
     const [x, y, z, pitch, yaw] = P[k];
     await page.evaluate(({ x, y, z, pitch, yaw }) => {
@@ -35,6 +38,7 @@ for (const h of holes) for (let attempt = 0; attempt < 2; attempt++) { const b =
     await page.waitForTimeout(3500);
     await page.evaluate(() => { const w = window.__golf.world, c = window.__vrqCam; w.camera.fov = 52; w.camera.updateProjectionMatrix(); w.__vrqSet(c.p, c.t, true); });
     await page.waitForTimeout(1200);
+    if (fi === 0) continue;
     const out = "/workspace/sf-pr2-qa/vrq-" + tag + "-h" + h + "-" + f + ".png";
     await page.screenshot({ path: out, timeout: 240000 });
     console.log(out);
