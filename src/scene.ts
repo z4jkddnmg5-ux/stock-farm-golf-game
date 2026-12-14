@@ -86,8 +86,6 @@ export class World {
   private aimPts: THREE.Vector3[] = [];
   private aimGy: number[] = [];
   private ringN = new THREE.Vector3(0, 1, 0);
-  private arcVP = new THREE.Matrix4();
-  private arcV4 = new THREE.Vector4();
   private aimRing = 3;
   private targetRing: THREE.Mesh;
   private beads!: THREE.Points;
@@ -1455,14 +1453,12 @@ export class World {
     }
   }
   /** Brass aim arc, a few pixels wide at any distance, cleared of the sand. */
-  /** Tunables of the drawn (display-only) aim arc. */
-  arcOvershoot = 0; // how far (NDC) the drawn apex may stand above the landing ring on screen
-  arcMargin = 0.1; // NDC: how far below the ring the drawn line stays at the ball end, falling to zero at the ring
-  arcBulge = 0.08; // screen-space bulge of the arch as a fraction of the ball -> ring distance on screen // sideways bow of the arch as a fraction of the ball -> ring distance
-  /** Display-only. From straight behind, the rise and the fall of a lofted shot lie on one vertical line: a hairpin that folds back on itself.
-   *  The drawn height above the ground is scaled so the apex stays modest on screen (the line never doubles back vertically), and the line
-   *  bows gently to the golfer's right (zero at the ball and at the ring) so it reads as ONE smooth arch from the ball to the landing ring.
-   *  Physics, the landing spot and the ring are untouched. */
+  /** Tunable of the drawn (display-only) aim arc. */
+  arcOvershoot = 0.03; // NDC: how far the drawn apex may stand above the landing ring on screen (keeps the rise and the fall from folding)
+  /** Display-only. The arc lies EXACTLY in the vertical plane through the ball and the landing ring (no lateral bow, no aim/wind/draw offset): a parabola
+   *  in ground distance vs height, the last point on the ring centre. From straight behind, the rise and the fall of a lofted shot lie on one screen line,
+   *  so the drawn height is capped (never more than the real apex) until the apex stands only a hair above the ring on screen. A camera that is offset
+   *  sideways then sees a plain lean, never a hook. Physics, the landing spot and the ring are untouched. */
   private displayArc(): THREE.Vector3[] {
     const src = this.aimPts;
     this.aimBase = [];
@@ -1470,48 +1466,41 @@ export class World {
     const cam = this.camera;
     cam.updateMatrixWorld();
     const view = cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
-    const a = src[0]!, b = src[src.length - 1]!;
-    const n1 = src.length - 1;
-    // progress along the ground (the path is sampled evenly in 3D length, near the apex that is not even in ground distance)
-    const sg: number[] = [0];
-    for (let i = 1; i < src.length; i++) sg.push(sg[i - 1]! + Math.hypot(src[i]!.x - src[i - 1]!.x, src[i]!.z - src[i - 1]!.z));
-    const tot = sg[n1]! || 1;
-    const aspect = cam.aspect || 1.6;
-    const fwd = new THREE.Vector3(); cam.getWorldDirection(fwd);
-    const ndc = (p: THREE.Vector3): { x: number; y: number; z: number } | null => {
+    const a = src[0]!, e = src[src.length - 1]!;
+    const gy = (x: number, z: number): number => (this.course.inBounds(x, z) ? this.course.heightAt(x, z) : e.y);
+    const b = new THREE.Vector3(e.x, gy(e.x, e.z) + 0.3, e.z); // exactly where the landing ring is drawn
+    const ndcY = (p: THREE.Vector3): number => {
       const v = p.clone().applyMatrix4(view);
-      if (v.z > -0.3) return null; // behind / at the lens
-      const k = 1 / (-v.z);
-      return { x: v.x * k * cam.projectionMatrix.elements[0]!, y: v.y * k * cam.projectionMatrix.elements[5]!, z: -v.z };
+      if (v.z > -0.3) return 9; // at or behind the lens
+      return (v.y / -v.z) * cam.projectionMatrix.elements[5]!;
     };
-    const chord = (i: number): THREE.Vector3 => { const s = sg[i]! / tot; return new THREE.Vector3(a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s, a.z + (b.z - a.z) * s); };
-    void tot;
-    const A = ndc(chord(0)), B = ndc(chord(n1));
-    if (!A || !B) return src;
-    // Built in SCREEN space: the straight ground chord ball -> landing ring, bowed into a gentle parabolic arch (to the golfer's right, away from the
-    // golfer) that starts on the ball and lands exactly on the ring. From behind the ball the real flight is one vertical sheet, so drawing its true
-    // height only gives a hairpin; this is the readable equivalent. Display-only: physics, landing spot and ring are untouched.
-    let cx = (B.x - A.x) * aspect, cy = B.y - A.y;
-    const L = Math.hypot(cx, cy) || 1e-4;
-    let nx = -cy / L, ny = cx / L; // perpendicular to the chord
-    if (Math.abs(nx) > 0.2 ? nx < 0 : ny < 0) { nx = -nx; ny = -ny; } // bulge to the right (or up when the chord runs sideways)
-    const h = Math.min(0.2, Math.max(0.025, this.arcBulge * L));
-    const out: THREE.Vector3[] = [];
-    const tmp = new THREE.Vector3();
-    const N = 64;
-    for (let k = 0; k <= N; k++) {
-      // uniform in SCREEN space (a polyline sampled evenly along the ground is far too coarse near the lens); 1/depth is linear on screen
-      const u = k / N;
-      const invz = (1 - u) / A.z + u / B.z;
-      const off = h * 4 * u * (1 - u);
-      const X = A.x + (B.x - A.x) * u + (nx * off) / aspect, Y = A.y + (B.y - A.y) * u + ny * off;
-      tmp.set(X, Y, 0.5).unproject(cam).sub(cam.position).normalize();
-      const dist = 1 / invz / Math.max(0.2, tmp.dot(fwd));
-      const bias = Math.min(dist * 0.4, 0.6 + dist * 0.015);
-      out.push(cam.position.clone().addScaledVector(tmp, dist - bias));
+    // real apex above the straight ball -> ring line (the cap never exceeds it)
+    const dx = e.x - a.x, dz = e.z - a.z, tot = Math.hypot(dx, dz) || 1;
+    let trueH = 0;
+    for (const q of src) {
+      const u = Math.min(1, Math.max(0, ((q.x - a.x) * dx + (q.z - a.z) * dz) / (tot * tot)));
+      trueH = Math.max(trueH, q.y - (a.y + (b.y - a.y) * u));
     }
-    out[N]!.copy(b).add(new THREE.Vector3(0, 0.3, 0));
-    out[0]!.copy(a).add(new THREE.Vector3(0, 0.02, 0));
+    const at = (u: number, H: number): THREE.Vector3 =>
+      new THREE.Vector3(a.x + dx * u, a.y + (b.y - a.y) * u + H * 4 * u * (1 - u), a.z + dz * u);
+    const ringY = ndcY(b);
+    const over = (H: number): number => { let m = -9; for (let k = 1; k < 20; k++) m = Math.max(m, ndcY(at(k / 20, H)) - ringY); return m; };
+    let H = Math.max(0.5, trueH);
+    if (over(H) > this.arcOvershoot) {
+      let lo = 0.3, hi = H; // bisect: the largest height whose screen apex stays within the overshoot
+      for (let i = 0; i < 14; i++) { const mid = (lo + hi) / 2; if (over(mid) > this.arcOvershoot) hi = mid; else lo = mid; }
+      H = lo;
+    }
+    const out: THREE.Vector3[] = [];
+    const N = 96;
+    for (let k = 0; k <= N; k++) {
+      const u = Math.pow(k / N, 1.6); // dense near the lens, where a polyline would otherwise show corners
+      const p = at(u, H);
+      p.y = Math.max(p.y, gy(p.x, p.z) + 0.2); // never under the turf
+      out.push(p);
+    }
+    out[0]!.copy(a);
+    out[N]!.copy(b);
     return out;
   }
   private drawAimArc(): void {
@@ -1553,6 +1542,14 @@ export class World {
     const toCam = this.camera.position.clone().sub(r.position).normalize();
     const n = this.ringN.clone().lerp(toCam, 0.8).normalize();
     r.lookAt(r.position.x + n.x, r.position.y + n.y, r.position.z + n.z);
+    // a crest between the lens and a far ring would swallow it (uphill rough): then the ring is drawn over the terrain so the landing spot is always readable
+    const c = this.camera.position, rp = r.position;
+    let hidden = false;
+    for (let k = 1; k < 24 && !hidden; k++) {
+      const f = k / 24, x = c.x + (rp.x - c.x) * f, z = c.z + (rp.z - c.z) * f;
+      if (this.course.inBounds(x, z) && this.course.heightAt(x, z) > c.y + (rp.y - c.y) * f + 0.05) hidden = true;
+    }
+    (r.material as THREE.MeshBasicMaterial).depthTest = !hidden;
   }
   private updatePuttRibbon(path: V3[] | null): void {
     const fill = (m: THREE.Mesh, width: number) => {

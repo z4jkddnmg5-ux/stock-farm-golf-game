@@ -577,9 +577,9 @@ function clearAddressCam(cf0: { pos: THREE.Vector3; look: THREE.Vector3 }, dir: 
   const rx = -dir.z, rz = dir.x;
   const L = Math.min(Math.max(lookDist, 25), 110);
   const trees = [...course.trees, ...course.farTrees].filter((t) => Math.hypot(t.x - ball.x, t.z - ball.z) < L * 0.7 + 14);
-  // short shots: the landing ring is close and projects at the golfer's head height, so slide the camera to the right of the line; the
+  // iron / wedge shots: the landing ring is close and the stance is tight to the ball, so slide the camera to the right of the line (up to 1 m); the
   // golfer (left of the ball) then sits left of the arc and the arc leans away from him towards the ring
-  const sh = Math.min(1, Math.max(0, (112 - L) / 50));
+  const sh = Math.min(1, Math.max(0, (170 - lookDist) / 110));
   const cands0 = [
     { b: 5.0, u: 2.3, s: -0.5, pen: 0 }, { b: 4.0, u: 2.1, s: -0.5, pen: 0.03 }, { b: 5.0, u: 3.0, s: -0.5, pen: 0.06 },
     { b: 5.0, u: 2.3, s: 0.9, pen: 0.08 }, { b: 5.0, u: 2.3, s: -1.7, pen: 0.08 },
