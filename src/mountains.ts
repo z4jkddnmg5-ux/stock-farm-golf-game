@@ -31,7 +31,7 @@ const FRAG = [
   "uniform sampler2D tNear; uniform sampler2D tFar; uniform float uNearHalf; uniform float uFarHalf;",
   "uniform sampler2D tValley; uniform float uValleyHalf;",
   "uniform vec3 uSun; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform vec3 uGndCol; uniform float uZ0; uniform float uSnow;",
-  "uniform float uHazeK; uniform float uHazeMax;",
+  "uniform float uHazeK; uniform float uHazeMax; uniform float uFade;",
   "varying vec3 vLocal; varying vec3 vWorld; varying vec3 vN;",
   "float mh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }",
   "float mn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(mh(i), mh(i + vec2(1, 0)), f.x), mix(mh(i + vec2(0, 1)), mh(i + vec2(1, 1)), f.x), f.y); }",
@@ -71,6 +71,7 @@ const FRAG = [
   " float hk = mix(1.0, 0.62, smoothstep(0.0, 1600.0, vWorld.y));",
   " float f = uHazeMax * (1.0 - exp(-d * uHazeK)) * hk;",
   " vec3 hz = mix(atmHaze(dir), ATM_MID, 0.6) * 0.9;",
+  " f = max(f, 1.0 - uFade);", // streaming in: the range surfaces out of the haze instead of popping
   " c = mix(c, hz, f);",
   " gl_FragColor = vec4(c, 1.0);",
   " #include <tonemapping_fragment>",
@@ -147,6 +148,9 @@ export class Mountains {
   /** triangles currently submitted (after view culling) */
   drawnTris = 0;
   texPaths: string[] = [];
+  private fade = { value: 0 };
+  private built = false;
+  private revealed = false;
 
   constructor(base: string, budget: MountainBudget, onTex: (path: string) => THREE.Texture) {
     this.group.name = "mountains";
@@ -171,7 +175,7 @@ export class Mountains {
             uSun: { value: SUN_DIR.clone() }, uSunCol: { value: new THREE.Color("#ffeed4").multiplyScalar(0.88) },
             uSkyCol: { value: new THREE.Color("#c4d8f6").multiplyScalar(0.36) }, uGndCol: { value: new THREE.Color("#6b5d40").multiplyScalar(0.25) },
             uZ0: { value: meta.z0 }, uSnow: { value: 2720 }, uCurv: { value: 0 },
-            uHazeK: { value: 1 / 45000 }, uHazeMax: { value: 0.36 },
+            uHazeK: { value: 1 / 45000 }, uHazeMax: { value: 0.36 }, uFade: this.fade,
           },
         });
         const [fa, fr] = budget.mtnFarStride, [na, nr] = budget.mtnNearStride;
@@ -179,7 +183,7 @@ export class Mountains {
         const near = this.ring(decimateRing(h, 0, meta.near.n, meta.near.radii, na, nr));
         far.renderOrder = -9; near.renderOrder = -8;
         this.group.add(far, near);
-        this.group.visible = true;
+        this.built = true;
       } catch (e) {
         console.warn("mountains unavailable", e);
       }
@@ -245,6 +249,10 @@ export class Mountains {
       this.drawnTris += n / 3;
     }
   }
+  /** show the rings once their textures are in: they surface out of the haze over ~1.4 s (no blank-to-mountain pop) */
+  reveal(): void { if (this.built && !this.revealed) { this.revealed = true; this.group.visible = true; this.invalidateView(); } }
+  /** advance the reveal fade */
+  update(dt: number): void { if (this.revealed && this.fade.value < 1) this.fade.value = Math.min(1, this.fade.value + dt / 1.4); }
   /** force a re-cull on the next updateView (after the rings are re-posed) */
   private invalidateView(): void { this.viewKey[0] = NaN; }
 

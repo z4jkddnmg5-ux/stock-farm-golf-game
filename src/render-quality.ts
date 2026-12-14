@@ -50,6 +50,8 @@ export interface RenderQuality {
   anisotropy: number;
   /** distance (m) where sculpted hero pines swap LOD0 -> LOD1 */
   pineLodDist: number;
+  /** distance (m) beyond which hero pines (LOD1) are swapped for the flat pine cards (Infinity = never) */
+  pineCardDist: number;
   /** distance (m) inside which card sage becomes sculpted sage */
   sageHeroDist: number;
   /** multiplier on the vegetation chunk draw distances */
@@ -116,26 +118,26 @@ const DESKTOP: Omit<RenderQuality, "tier" | "mobile"> = {
   turfDensity: 1, patchCap: 24000, patchDensity: 1, patchRadius: 8,
   bloom: true, bloomScale: 0.5, samples: 4, ao: true, aoScale: 1, aoSamples: 16, aoDenoiseSamples: 16, smaa: true,
   prStart: 2, prMin: 1, prMax: 2, mtnFarStride: [1, 1], mtnNearStride: [1, 1], mtnFarSmallTex: false, anisotropy: 16,
-  pineLodDist: 150, sageHeroDist: 140, vegDistK: 1,
+  pineLodDist: 150, pineCardDist: Infinity, sageHeroDist: 140, vegDistK: 1,
 };
 const TABLET: Omit<RenderQuality, "tier" | "mobile"> = {
   ...DESKTOP, shadowSize: 2048, shadowHalf: 24, shadowRadius: 2,
   turfDensity: 0.8, patchCap: 16000, patchDensity: 0.85, patchRadius: 7,
   bloomScale: 0.35, aoScale: 0.5, aoSamples: 12, aoDenoiseSamples: 8, smaa: false,
   prStart: 1.5, prMin: 1, prMax: 2, mtnFarStride: [2, 1], mtnNearStride: [1, 1], mtnFarSmallTex: true, anisotropy: 8,
-  pineLodDist: 120, sageHeroDist: 110, vegDistK: 0.9,
+  pineLodDist: 120, pineCardDist: 260, sageHeroDist: 110, vegDistK: 0.9,
 };
 const PHONE: Omit<RenderQuality, "tier" | "mobile"> = {
   ...DESKTOP, shadowSize: 1536, shadowHalf: 22, shadowRadius: 2,
   turfDensity: 0.6, patchCap: 10000, patchDensity: 0.7, patchRadius: 6,
   bloomScale: 0.25, aoScale: 0.5, aoSamples: 8, aoDenoiseSamples: 8, smaa: false,
   prStart: 1.75, prMin: 1, prMax: 2, mtnFarStride: [2, 2], mtnNearStride: [1, 1], mtnFarSmallTex: true, anisotropy: 4,
-  pineLodDist: 90, sageHeroDist: 80, vegDistK: 0.75,
+  pineLodDist: 90, pineCardDist: 190, sageHeroDist: 80, vegDistK: 0.75,
 };
 const LOW: Omit<RenderQuality, "tier" | "mobile"> = {
   ...PHONE, shadowSize: 1024, shadowHalf: 20, turfDensity: 0.45, patchCap: 6000, patchDensity: 0.55, patchRadius: 5,
   bloomScale: 0.25, samples: 2, ao: false, prStart: 1.25, prMin: 0.85, prMax: 1.5, mtnFarStride: [4, 2], mtnNearStride: [2, 1],
-  pineLodDist: 60, sageHeroDist: 50, vegDistK: 0.6,
+  pineLodDist: 60, pineCardDist: 130, sageHeroDist: 50, vegDistK: 0.6,
 };
 
 /** render budget for a tier (or, given only a viewport, the old size heuristic: a short side under 600 px is a phone) */

@@ -210,7 +210,13 @@ export function buildBoulders(lib: HeroLib, mats: HeroMaterials, spots: { x: num
   return out;
 }
 
-export interface HeroChunk { cx: number; cz: number; hi: THREE.InstancedMesh[]; lo: THREE.InstancedMesh[] }
+export interface HeroChunk {
+  cx: number; cz: number; hi: THREE.InstancedMesh[]; lo: THREE.InstancedMesh[];
+  /** the real trees of this chunk (so far-distance pine cards can be built from them) */
+  trees?: Tree[];
+  /** the existing pine cards for this chunk's trees, shown beyond the tier's card distance instead of LOD1 */
+  card?: THREE.InstancedMesh[];
+}
 /** distance (m) where a chunk swaps hero LOD0 -> LOD1 */
 export const PINE_LOD_DIST = 150;
 const CHUNK = 64;
@@ -231,7 +237,7 @@ export function buildHeroPines(lib: HeroLib, mats: HeroMaterials, trees: Tree[])
   const m4 = new THREE.Matrix4(), col = new THREE.Color();
   for (const p of [...lib.pines, ...lib.pinesLod]) for (const part of p) if (part.geometry.attributes.uv && !part.geometry.attributes.uv1) part.geometry.setAttribute("uv1", part.geometry.attributes.uv);
   for (const list0 of chunkTrees(trees).values()) {
-    const ch: HeroChunk = { cx: 0, cz: 0, hi: [], lo: [] };
+    const ch: HeroChunk = { cx: 0, cz: 0, hi: [], lo: [], trees: list0 };
     for (const t of list0) { ch.cx += t.x / list0.length; ch.cz += t.z / list0.length; }
     for (let v = 0; v < 3; v++) {
       const list = list0.filter((t) => pineVariant(t) === v);
@@ -261,12 +267,14 @@ export function buildHeroPines(lib: HeroLib, mats: HeroMaterials, trees: Tree[])
   return out;
 }
 
-/** per-frame LOD: full hero pines near the camera, LOD1 beyond PINE_LOD_DIST */
-export function updateHeroLod(chunks: HeroChunk[], cam: { x: number; z: number }, dist = PINE_LOD_DIST): void {
+/** per-frame LOD: full hero pines near the camera, LOD1 beyond `dist`, the flat pine cards beyond `cardDist` (when the chunk has cards) */
+export function updateHeroLod(chunks: HeroChunk[], cam: { x: number; z: number }, dist = PINE_LOD_DIST, cardDist = Infinity): void {
   for (const c of chunks) {
-    const near = Math.hypot(c.cx - cam.x, c.cz - cam.z) < dist;
+    const d = Math.hypot(c.cx - cam.x, c.cz - cam.z);
+    const near = d < dist, far = d >= cardDist && !!c.card && c.card.length > 0;
     for (const m of c.hi) m.visible = near;
-    for (const m of c.lo) m.visible = !near;
+    for (const m of c.lo) m.visible = !near && !far;
+    if (c.card) for (const m of c.card) m.visible = far;
   }
 }
 

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { DynamicResolution, detectTier, renderQuality, startPixelRatio } from "../src/render-quality";
 import { cullRing, decimateRing, type MountainMeta } from "../src/mountains";
+import { updateHeroLod, type HeroChunk } from "../src/hero-assets";
+import { stageMessage } from "../src/loading";
+import * as THREE from "three";
 
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
 const IPAD_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
@@ -148,5 +151,37 @@ describe("mountain decimation + view culling", () => {
     expect(kept.has(1 * cols + 0)).toBe(true); expect(kept.has(1 * cols + cols / 2)).toBe(false);
     // a wide view (overhead map) draws everything
     expect(cullRing(xz, m, cols, full, dst, 0, 0, 0, -1, Math.PI, 10)).toBe(full.length);
+  });
+});
+
+describe("far hero pines swap to the existing pine cards", () => {
+  const mk = () => ({ hi: new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), 1), lo: new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), 1), card: new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), 1) });
+  it("hi -> lo -> card by distance, exactly one visible at any range", () => {
+    const m = mk(); const ch: HeroChunk[] = [{ cx: 0, cz: 0, hi: [m.hi], lo: [m.lo], card: [m.card] }];
+    for (const [d, want] of [[10, "hi"], [89, "hi"], [120, "lo"], [189, "lo"], [190, "card"], [600, "card"]] as const) {
+      updateHeroLod(ch, { x: d, z: 0 }, 90, 190);
+      const vis = (["hi", "lo", "card"] as const).filter((k) => m[k].visible);
+      expect(vis).toEqual([want]);
+    }
+  });
+  it("no card meshes (or an infinite card distance) keeps LOD1 as the far model: trees never vanish", () => {
+    const m = mk();
+    updateHeroLod([{ cx: 0, cz: 0, hi: [m.hi], lo: [m.lo] }], { x: 900, z: 0 }, 90, 190);
+    expect(m.lo.visible).toBe(true);
+    updateHeroLod([{ cx: 0, cz: 0, hi: [m.hi], lo: [m.lo], card: [m.card] }], { x: 900, z: 0 }, 90, Infinity);
+    expect(m.lo.visible).toBe(true); expect(m.card.visible).toBe(false);
+    updateHeroLod([{ cx: 0, cz: 0, hi: [m.hi], lo: [m.lo], card: [] }], { x: 900, z: 0 }, 90, 190);
+    expect(m.lo.visible).toBe(true);
+  });
+  it("desktop never swaps; every other tier does, and the card distance is beyond its LOD1 distance", () => {
+    expect(renderQuality(1280, 800, "desktop").pineCardDist).toBe(Infinity);
+    for (const t of ["tablet", "phone", "low"] as const) { const q = renderQuality(400, 800, t); expect(Number.isFinite(q.pineCardDist)).toBe(true); expect(q.pineCardDist).toBeGreaterThan(q.pineLodDist * 1.4); }
+    expect(renderQuality(400, 800, "phone").pineCardDist).toBeLessThanOrEqual(renderQuality(400, 800, "tablet").pineCardDist);
+  });
+});
+
+describe("loading card copy", () => {
+  it("stage messages follow progress", () => {
+    expect(stageMessage(0)).toMatch(/terrain/); expect(stageMessage(0.5)).toMatch(/turf/); expect(stageMessage(0.8)).toMatch(/pines/); expect(stageMessage(1)).toMatch(/bunkers/);
   });
 });

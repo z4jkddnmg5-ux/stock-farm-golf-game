@@ -4,6 +4,7 @@ import "./style.css";
 import * as THREE from "three";
 import { Course, SharedTerrain, type HoleData, type SharedData, type Surface, type V3 } from "./course";
 import { World } from "./scene";
+import { failLoading, hideLoading, setLoading, showLoading, trackLoading } from "./loading";
 import { DynamicResolution } from "./render-quality";
 import { Sfx } from "./audio";
 import { CLUBS, GREEN_STIMP, YD, aimDir, autoSelectClub, clearLipClub, club, recommendPower, simulateShot, yawTo, type ClubId, type CourseLike, type ShotResult } from "./physics";
@@ -102,17 +103,21 @@ const hideOverlays = () => { for (const id of ["complete", "picker", "scorecard"
 async function swapCourse(data: Promise<HoleData>, label: string): Promise<boolean> {
   mode = "loading";
   hideOverlays();
-  $("loading").textContent = "Loading " + label + "…";
-  $("loading").classList.remove("hide");
+  showLoading("Loading " + label + "…", 0.08);
+  let stop = (): void => undefined;
   try {
     const d = await data;
     course = new Course(d, shared);
-    await Promise.race([world.loadHole(course), timeout(15000)]);
+    void world.loadHole(course);
+    stop = trackLoading(() => world.loadProgress(), 0.15, 0.95);
+    await Promise.race([world.readyCore, timeout(15000)]); // mountains / sculpted pines never hold the card
   } catch (e) {
-    $("loading").textContent = "Could not load " + label + ": " + String(e);
+    stop();
+    failLoading("Could not load " + label + ": " + String(e));
     return false;
   }
-  $("loading").classList.add("hide");
+  stop();
+  hideLoading();
   return true;
 }
 function saveRound(): void {
@@ -252,9 +257,11 @@ function newWind(): void {
 }
 
 async function boot(): Promise<void> {
+  setLoading("Reading the course…", 0.08);
   manifest = await getJson<Manifest>("course-manifest.json");
   const startHole = Math.min(HOLES, Math.max(1, parseInt(params.get("hole") ?? "1", 10) || 1));
   const [sd, data] = await Promise.all([getJson<SharedData>(manifest.shared), holeData(startHole)]);
+  setLoading("Surveying the terrain…", 0.22);
   shared = new SharedTerrain(sd);
   round = new Round(manifest.holes.map((h) => h.par));
   round.startHole(startHole);
@@ -267,18 +274,21 @@ async function boot(): Promise<void> {
   // a lost GPU context (iOS Safari reclaims memory aggressively) cannot be resumed in place: reload onto the same hole
   world.renderer.domElement.addEventListener("webglcontextlost", (ev) => {
     ev.preventDefault();
-    const l = $("loading"); l.textContent = "Reloading Stock Farm Club…"; l.classList.remove("hide");
+    showLoading("Reloading Stock Farm Club…", 0.1);
     const u = new URL(location.href); if (gameMode === "round") u.searchParams.set("hole", String(course.data.hole));
     setTimeout(() => location.replace(u.toString()), 1500);
   });
   onResize();
   window.addEventListener("resize", onResize);
-  await Promise.race([world.ready, timeout(15000)]);
+  // first-load gate: the hole itself. The Bitterroot range and the sculpted pines stream in behind the card (they fade / swap in a moment later)
+  const stopTrack = trackLoading(() => world.loadProgress(), 0.3, 0.97);
+  await Promise.race([world.readyCore, timeout(15000)]);
+  stopTrack();
   bindInput();
   newWind();
   applyHoleUi();
   resetHole();
-  $("loading").classList.add("hide");
+  hideLoading();
   prefetch(startHole + 1);
   document.querySelectorAll<HTMLButtonElement>(".tee-chip").forEach((b) => { b.querySelector("small")!.textContent = String(manifest.holes.reduce((a, h) => a + (h.tees[b.dataset.tee!] ?? 0), 0)); });
   $("start").textContent = startHole === 1 ? "Play 18 Holes" : "Start Hole " + startHole;
@@ -1405,4 +1415,4 @@ function onResize(): void {
   world.resize(c.clientWidth, c.clientHeight);
 }
 
-boot().catch((e) => { $("loading").textContent = "Could not load the course: " + String(e); });
+boot().catch((e) => { failLoading("Could not load the course: " + String(e)); });

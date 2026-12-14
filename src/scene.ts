@@ -56,6 +56,8 @@ function vnoise(x: number, y: number, period = 0): number {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
+interface CardSlot { im: THREE.InstancedMesh; list: Course["trees"]; idx: number[] }
+
 export class World {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -111,6 +113,12 @@ export class World {
   private time = 0;
 
   ready: Promise<void>;
+  /** resolves when the hole itself is drawable (mountains + sculpted pines may still be streaming in) */
+  readyCore: Promise<void> = Promise.resolve();
+  private deferred: Promise<unknown>[] = [];
+  private loadTotal = 1; private loadDone = 0;
+  /** 0..1 progress of the current hole's first-load gate */
+  loadProgress(): number { return Math.min(1, this.loadDone / this.loadTotal); }
   private shared = new Map<string, { tex: THREE.Texture; done: Promise<void> }>();
   private loads: Promise<unknown>[] = [];
   private loader = new THREE.TextureLoader();
@@ -287,6 +295,7 @@ export class World {
     this.disposeHole();
     this.course = course;
     this.loads = [];
+    this.deferred = [];
     this.flag = new THREE.Group();
     this.flagPull = this.flagPullTarget = 0;
     const s0 = course.data.surface;
@@ -296,10 +305,11 @@ export class World {
     this.buildBunkerPatches();
     this.buildMid();
     const mtn = this.mountains;
-    this.loads.push(mtn.ready.then(() => {
-      mtn.setFrame(course.data.frame, course.shared.data.z0);
+    // the range streams in behind the loading card (it is ~3 MB of textures + mesh): deferred, never part of the first-load gate
+    this.deferred.push(mtn.ready.then(() => {
+      if (this.course === course) mtn.setFrame(course.data.frame, course.shared.data.z0);
       return Promise.all(mtn.texPaths.map((p) => this.shared.get(p)?.done));
-    }));
+    }).then(() => mtn.reveal()));
     this.buildTrees();
     this.buildVeg();
     this.buildTurfBlades();
@@ -313,8 +323,15 @@ export class World {
     const cart = buildCartPaths(course); if (cart) this.hole.add(cart);
     this.clearTracer();
     this.showPreview(null, null);
-    this.ready = Promise.all(this.loads).then(() => undefined);
-    return this.ready;
+    // first-load gate = terrain, turf, trees, atlases (this.loads); mountains + hero pines (this.deferred) finish behind the card
+    const core = this.loads.slice();
+    this.loadTotal = Math.max(1, core.length); this.loadDone = 0;
+    const tick = () => { this.loadDone++; };
+    for (const p of core) p.then(tick, tick);
+    this.readyCore = Promise.all(core).then(() => undefined);
+    const all = Promise.all([...core, ...this.deferred]).then(() => undefined);
+    this.ready = all;
+    return all;
   }
 
   private disposeHole(): void {
@@ -1030,12 +1047,12 @@ export class World {
     // hero holes: real near ponderosas inside the hole get the sculpted .glb pines once they stream in (cards until then)
     const hero = HERO_HOLES.has(c.data.hole);
     const heroSet = new Set(hero ? near : []);
-    const cardSlots: { im: THREE.InstancedMesh; idx: number[] }[] = [];
+    const cardSlots: CardSlot[] = [];
     for (let v = 0; v < 3; v++) {
       const list = all.filter((t) => Math.floor(hash2(t.x * 1.7, t.z * 0.3) * 3) === v);
       if (!list.length) continue;
       const im = new THREE.InstancedMesh(card(v), mat, list.length);
-      cardSlots.push({ im, idx: list.map((t, i) => (heroSet.has(t) ? i : -1)).filter((i) => i >= 0) });
+      cardSlots.push({ im, list, idx: list.map((t, i) => (heroSet.has(t) ? i : -1)).filter((i) => i >= 0) });
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), s2 = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color();
       const up = new THREE.Vector3(0, 1, 0), ax = new THREE.Vector3();
       list.forEach((t, i) => {
@@ -1088,18 +1105,42 @@ export class World {
     }
   }
 
+  /**
+   * Far hero pines: the same flat pine cards the rest of the course uses, rebuilt per chunk from the card matrices / colours
+   * (read before the cards are zeroed), so beyond the tier's card distance a chunk draws ~12 triangles per tree, not 3.6k.
+   */
+  private buildFarPineCards(chunks: HeroChunk[], slots: CardSlot[]): void {
+    const owner = new Map<Course["trees"][number], HeroChunk>();
+    for (const ch of chunks) for (const t of ch.trees ?? []) owner.set(t, ch);
+    const m4 = new THREE.Matrix4(), col = new THREE.Color();
+    for (const ch of chunks) ch.card = [];
+    for (const s of slots) {
+      const per = new Map<HeroChunk, number[]>();
+      for (const i of s.idx) { const ch = owner.get(s.list[i]!); if (!ch) continue; let a = per.get(ch); if (!a) per.set(ch, (a = [])); a.push(i); }
+      for (const [ch, ids] of per) {
+        const im = new THREE.InstancedMesh(s.im.geometry, s.im.material, ids.length);
+        ids.forEach((i, k) => { s.im.getMatrixAt(i, m4); im.setMatrixAt(k, m4); if (s.im.instanceColor) { s.im.getColorAt(i, col); im.setColorAt(k, col); } });
+        im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
+        im.castShadow = true; im.visible = false; im.name = "hero-far-cards";
+        im.computeBoundingSphere();
+        this.hole.add(im); ch.card!.push(im);
+      }
+    }
+  }
+
   private heroMats: HeroMaterials | null = null;
   private heroChunks: HeroChunk[] = [];
   private teeMarkerGroups: { g: THREE.Group; color: string }[] = [];
   /** stream in the hero .glb set for this hole: sculpted pines replace their cards, granite boulders, A-frame markers */
-  private loadHeroDressing(c: Course, trees: Course["trees"], cardSlots: { im: THREE.InstancedMesh; idx: number[] }[]): void {
+  private loadHeroDressing(c: Course, trees: Course["trees"], cardSlots: CardSlot[]): void {
     const p = loadHeroLib(import.meta.env.BASE_URL).then((lib) => {
       if (!lib || this.course !== c) return;
       if (!this.heroMats) this.heroMats = heroMaterials((k) => this.pbrTex(k), this.treeTime);
       const mats = this.heroMats;
       this.heroChunks = buildHeroPines(lib, mats, trees);
       for (const ch of this.heroChunks) for (const im of [...ch.hi, ...ch.lo]) this.hole.add(im);
-      updateHeroLod(this.heroChunks, this.camera.position, this.quality.pineLodDist);
+      if (Number.isFinite(this.quality.pineCardDist)) this.buildFarPineCards(this.heroChunks, cardSlots);
+      updateHeroLod(this.heroChunks, this.camera.position, this.quality.pineLodDist, this.quality.pineCardDist);
       const zero = new THREE.Matrix4().makeScale(0, 0, 0);
       for (const s of cardSlots) { for (const i of s.idx) s.im.setMatrixAt(i, zero); s.im.instanceMatrix.needsUpdate = true; s.im.computeBoundingSphere(); }
       const spots = boulderSpots(c.data.surface, c.classes, c.trees, 16, c.data.hole);
@@ -1118,7 +1159,7 @@ export class World {
         m.g.visible = false; this.hole.add(a);
       }
     });
-    this.loads.push(p);
+    this.deferred.push(p); // sculpted pines replace their cards when they arrive; the cards read fine until then
   }
 
   private buildTeeMarkers(): void {
@@ -1743,7 +1784,8 @@ export class World {
       this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); return false;
     });
     this.treeTime.value = this.time;
-    if (this.heroChunks.length) updateHeroLod(this.heroChunks, this.camera.position, this.quality.pineLodDist);
+    this.mountains.update(dt);
+    if (this.heroChunks.length) updateHeroLod(this.heroChunks, this.camera.position, this.quality.pineLodDist, this.quality.pineCardDist);
     // vegetation distance LOD: far chunks drop out (the NAIP ortho already carries them at that range)
     const cp = this.camera.position;
     for (const ch of this.vegChunks) {
