@@ -11,6 +11,8 @@ import { CLUBS, GREEN_STIMP, YD, aimDir, autoSelectClub, clearLipClub, club, rec
 import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } from "./scoring";
 import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
 import { ReplayUi } from "./replay-ui";
+import { FlyoverUi } from "./flyover-ui";
+import { FlyoverLog, FlyoverRun, buildFlyPath, flyInputFor, loadFlyoverPref } from "./flyover";
 import { ReplayClock, StateGuard, freezeRecord, isGreatShot, type ShotRecord } from "./replay";
 import { Golfer, clubCategory, thirdPersonCam, straightOnDir, frameUse } from "./golfer";
 import { availableGolfers, loadGolferChoice, saveGolferChoice, type GolferDef } from "./golfers";
@@ -22,7 +24,7 @@ interface Manifest { course: string; place: string; holes: ManifestHole[]; share
 interface RangeData { yardage: { yd: number; uv: [number, number] }[]; targets: { uv: [number, number]; ring: [number, number][] }[]; bays: [number, number][] }
 type GameMode = "round" | PracticeKind;
 
-type Mode = "loading" | "intro" | "aim" | "swing" | "flight" | "settle" | "done";
+type Mode = "loading" | "intro" | "aim" | "swing" | "flight" | "settle" | "done" | "fly";
 type CamMode = "play" | "green" | "overhead";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const LIE_LABEL: Record<Surface, string> = { tee: "Tee", fairway: "Fairway", rough: "Rough", bunker: "Bunker", green: "Green", fringe: "Fringe", fescue: "Fescue", native: "Native", cart: "Cart Path", water: "Water" };
@@ -101,6 +103,7 @@ let putt: PuttState | null = null;
 const hideOverlays = () => { for (const id of ["complete", "picker", "scorecard", "restart", "intro", "about", "shotcard"]) $(id).classList.add("hide"); };
 /** swap the course geometry (hole or practice facility) behind the loading card */
 async function swapCourse(data: Promise<HoleData>, label: string): Promise<boolean> {
+  abortFlyover();
   mode = "loading";
   hideOverlays();
   showLoading("Loading " + label + "…", 0.08);
@@ -185,7 +188,7 @@ async function resumeRound(): Promise<void> {
   gameMode = "round"; range = null; putt = null;
   hideOverlays();
   newWind(); applyHoleUi();
-  if (!s) { resetHole(); roundBegun = true; mode = "aim"; prepareAim(true); return; }
+  if (!s) { resetHole(); roundBegun = true; mode = "aim"; prepareAim(true); maybeFlyover(); return; }
   savedRound = null;
   ball = { ...s.ball }; strokes = s.strokes; stats = s.stats; onGreenYet = s.onGreenYet; shot = null;
   world.clearTracer(); world.setFlagPulled(false);
@@ -230,6 +233,7 @@ function chooseGolfer(id: string): void {
 }
 function openMenu(): void {
   if (mode === "flight" || mode === "swing" || mode === "loading") return;
+  abortFlyover();
   saveRound();
   hideOverlays();
   mode = "intro";
@@ -348,6 +352,7 @@ async function loadHole(n: number): Promise<void> {
   resetHole();
   mode = "aim";
   prepareAim(true);
+  maybeFlyover();
   prefetch(n + 1);
 }
 
@@ -447,14 +452,15 @@ function restartHole(): void {
   mode = "aim"; prepareAim(true);
 }
 function restartRound(): void {
-  round.restartRound();
-  if (course.data.hole === 1) { restartHole(); return; }
+  round.restartRound(); flyLog.reset(); // a new round: each hole flies in again
+  if (course.data.hole === 1) { restartHole(); maybeFlyover(); return; }
   void loadHole(1);
 }
 /** Restart the Front 9 (Hole 1) or Back 9 (Hole 10): that nine's holes are cleared and its 3 mulligans refilled; the other nine is kept. */
 function restartNine(n: Nine): void {
   const first = round.restartNine(n);
-  if (course.data.hole === first) { restartHole(); applyHoleUi(); return; }
+  flyLog.forget(Array.from({ length: FRONT9 }, (_, i) => first + i));
+  if (course.data.hole === first) { restartHole(); applyHoleUi(); maybeFlyover(); return; }
   void loadHole(first);
 }
 
@@ -907,6 +913,7 @@ function fireImpact(): void {
 }
 function tick(dt: number): void {
   if (rp) { const real = dt; dt = rp.clock.step(dt); replayStep(real); } else replayIdle(dt);
+  if (fly) flyTick(dt);
   // Tanner: backswing tracks the power meter; the downswing reaches the ball on its own tempo
   if (mode === "swing" && meter.phase === 1) golfer.anim.setBackswing(clubId === "P" ? powerAtMeter(meter.value, puttScaleFt) : meter.value);
   if (golfer.update(dt)) fireImpact();
@@ -1252,6 +1259,71 @@ function replayIdle(dt: number): void {
   const card = $("shotcard"); replayUi.setAboveCard(!card.classList.contains("hide"), card.offsetHeight);
   replayUi.showButton(!!rec && !rp && (mode === "settle" || mode === "aim" || mode === "done") && camMode === "play" && rec.hole === course.data.hole && rec.gameMode === gameMode && !replayUi.overlayOpen());
 }
+// ---------------- hole flyover ----------------
+// Before the tee shot of each hole in 18-hole play (Play 18, Pick a Hole, Start Back 9): a ~6-9 s fly-in over the real hole (traced centreline +
+// fairway, lidar terrain, real pines), then a short dip to dark onto the normal tee camera. Once per hole per round, never on a restart / mulligan /
+// resume, never on the range or the putting green; Settings > Hole flyovers turns it off. It only moves the camera: no game state changes.
+let flyUi: FlyoverUi | undefined;
+let fly: { run: FlyoverRun; hole: number } | null = null;
+const flyLog = new FlyoverLog();
+/** ?fly=0 turns flyovers off for a session; automated browsers (QA capture scripts) skip them unless ?fly=1 */
+const flyAllowed = (): boolean => !demo && params.get("fly") !== "0" && (params.get("fly") === "1" || !navigator.webdriver);
+const flyV = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.y, p.z);
+function maybeFlyover(): void {
+  if (fly || !flyUi || mode !== "aim" || gameMode !== "round" || strokes !== 0 || !flyAllowed()) return;
+  const hole = course.data.hole;
+  if (!flyLog.shouldPlay(hole, { enabled: replayUi?.flyover ?? loadFlyoverPref(), round: true })) return;
+  flyLog.mark(hole);
+  let run: FlyoverRun;
+  try {
+    const tc = world.cameraTarget(); // the address view prepareAim just set up: the hand-off lands exactly here
+    run = new FlyoverRun(buildFlyPath(flyInputFor(course, teeId)), { pos: { x: tc.pos.x, y: tc.pos.y, z: tc.pos.z }, look: { x: tc.look.x, y: tc.look.y, z: tc.look.z } });
+  } catch { return; }
+  fly = { run, hole };
+  mode = "fly";
+  world.showPreview(null, null, 3); world.showPuttDots(null); // no aim arc / ring from the air (and the bushes it hides stay put)
+  const t = course.data.tees.find((tt) => tt.id === teeId) ?? course.data.tees.find((tt) => tt.default)!;
+  const yards = manifest.holes[hole - 1]?.tees[teeId] ?? t.cardYards;
+  flyUi.show(hole, course.data.par, yards, t.name || teeId[0]!.toUpperCase() + teeId.slice(1));
+  flyTick(0);
+}
+function flyTick(dt: number): void {
+  if (!fly) return;
+  const f = fly.run.step(dt);
+  if (mode === "fly") {
+    if (f.phase === "fly" || f.phase === "hold" || f.phase === "out") world.setCamera(flyV(f.pose.pos), flyV(f.pose.look), true);
+    else endFlyover(); // cut (while fully dark) to the tee camera
+  }
+  flyUi?.frame(f.fade, f.card);
+  if (f.phase === "done") { flyUi?.hide(); fly = null; }
+}
+/** hand-off: back to the exact tee-shot state (address camera, aim arc, HUD) */
+function endFlyover(): void {
+  mode = "aim";
+  flyUi?.handOff();
+  camMode = "play";
+  previewDirty = true;
+  aimCamera(true);
+  updateHud();
+}
+function skipFlyover(): void { fly?.run.skip(); }
+/** menu / hole change while a flyover runs: end it on the spot */
+function abortFlyover(): void {
+  if (!fly) return;
+  fly.run.abort(); fly = null;
+  if (mode === "fly") endFlyover();
+  flyUi?.hide();
+}
+(window as unknown as { __fly: unknown }).__fly = {
+  get phase() { return fly ? fly.run.phase : null; }, get t() { return fly ? fly.run.t : 0; }, get dur() { return fly ? fly.run.path.total : 0; },
+  get played() { return Array.from({ length: HOLES }, (_, i) => i + 1).filter((h) => flyLog.has(h)); },
+  skip: () => skipFlyover(),
+  /** QA: play this hole's flyover again (from the tee, before the first stroke) */
+  replay: () => { if (gameMode === "round" && course) { flyLog.forget([course.data.hole]); maybeFlyover(); return !!fly; } return false; },
+  /** QA: advance the flyover by sec seconds in fixed steps */
+  advance(sec: number) { for (let t = 0; t < sec - 1e-9; t += 1 / 30) { tick(1 / 30); world.update(1 / 30); } },
+};
+
 function qaState(): unknown {
   const g = golfer.position;
   return { mode, ball: { ...ball }, yaw, clubId, lie, strokes, stats: JSON.parse(JSON.stringify(stats)) as HoleStats, onGreenYet, camMode, recommended, settleT, meter: { ...meter }, hole: course.data.hole, par: course.data.par,
@@ -1325,6 +1397,7 @@ function setCam(m: CamMode): void {
 function bindInput(): void {
   const canvas = $("game");
   replayUi = new ReplayUi({ onReplay: () => { sfx.unlock(); startReplay(false); }, onSkip: skipReplay });
+  flyUi = new FlyoverUi(() => { sfx.unlock(); skipFlyover(); });
   let dragX: number | null = null;
   canvas.addEventListener("pointerdown", (e) => { sfx.unlock(); dragX = e.clientX; if (mode === "flight") fast = true; });
   window.addEventListener("pointermove", (e) => {
@@ -1354,9 +1427,9 @@ function bindInput(): void {
   $("start").addEventListener("click", () => {
     sfx.unlock(); $("intro").classList.add("hide");
     if (gameMode !== "round" || savedRound) { void resumeRound(); return; }
-    roundBegun = true; resetHole(); mode = "aim"; prepareAim();
+    roundBegun = true; resetHole(); mode = "aim"; prepareAim(); maybeFlyover();
   });
-  $("start-back").addEventListener("click", () => { sfx.unlock(); $("intro").classList.add("hide"); if (gameMode === "round" && course.data.hole === FRONT9 + 1 && !savedRound) { roundBegun = true; resetHole(); mode = "aim"; prepareAim(); } else void loadHole(FRONT9 + 1); });
+  $("start-back").addEventListener("click", () => { sfx.unlock(); $("intro").classList.add("hide"); if (gameMode === "round" && course.data.hole === FRONT9 + 1 && !savedRound) { roundBegun = true; resetHole(); mode = "aim"; prepareAim(); maybeFlyover(); } else void loadHole(FRONT9 + 1); });
   $("start-range").addEventListener("click", () => void enterPractice("range"));
   $("start-putting").addEventListener("click", () => void enterPractice("putting"));
   $("btn-home").addEventListener("click", () => { sfx.unlock(); openMenu(); });

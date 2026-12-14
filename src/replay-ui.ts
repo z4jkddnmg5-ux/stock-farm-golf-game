@@ -2,6 +2,7 @@
 // Built at runtime so index.html stays untouched; styled in replay.css (dark pine, brass, copper, Cinzel).
 import "./replay.css";
 import { loadReplayPrefs, saveReplayPrefs, type ReplayPrefs } from "./replay";
+import { loadFlyoverPref, saveFlyoverPref } from "./flyover";
 
 export interface ReplayHandlers { onReplay(): void; onSkip(): void }
 
@@ -23,6 +24,8 @@ export class ReplayUi {
   private settings: HTMLElement;
   private autoSw: HTMLButtonElement;
   private slowSw: HTMLButtonElement;
+  private flySw: HTMLButtonElement;
+  flyover = loadFlyoverPref();
   private btnShown = false;
   private active = false;
 
@@ -44,12 +47,15 @@ export class ReplayUi {
       "<div class='card'><div class='crest'>SF</div><h1>Settings</h1><p class='sub'>Stock Farm Club</p>" +
       "<div class='st-row'><div><b>Auto replay</b><small>After a holed shot, an eagle or better, or an approach inside 3 ft from over 100 yds</small></div><button id='sw-auto' class='sw' role='switch' type='button'><i></i></button></div>" +
       "<div class='st-row'><div><b>Slow motion</b><small>Slow the strike and the first moments of flight in a replay</small></div><button id='sw-slow' class='sw' role='switch' type='button'><i></i></button></div>" +
+      "<div class='st-row'><div><b>Hole flyovers</b><small>A short fly-in over each hole before the tee shot, once per hole in a round</small></div><button id='sw-fly' class='sw' role='switch' type='button'><i></i></button></div>" +
       "<div class='row2 one'><button id='settings-close' class='ghost'>Close</button></div></div>");
     app.append(this.btn, this.layer, this.fade, this.settings);
     this.autoSw = this.settings.querySelector("#sw-auto") as HTMLButtonElement;
     this.slowSw = this.settings.querySelector("#sw-slow") as HTMLButtonElement;
     this.autoSw.addEventListener("click", () => { this.prefs.auto = !this.prefs.auto; this.persist(); });
     this.slowSw.addEventListener("click", () => this.setSlowmo(!this.prefs.slowmo));
+    this.flySw = this.settings.querySelector("#sw-fly") as HTMLButtonElement;
+    this.flySw.addEventListener("click", () => { this.flyover = !this.flyover; saveFlyoverPref(this.flyover); this.sync(); });
     this.settings.querySelector("#settings-close")!.addEventListener("click", () => this.closeSettings());
     this.settings.addEventListener("pointerdown", (e) => e.stopPropagation());
     // Settings link in the main menu, beside About
@@ -72,7 +78,7 @@ export class ReplayUi {
   private persist(): void { saveReplayPrefs(this.prefs); this.sync(); }
   private setSlowmo(on: boolean): void { this.prefs.slowmo = on; this.persist(); }
   private sync(): void {
-    for (const [b, v] of [[this.autoSw, this.prefs.auto], [this.slowSw, this.prefs.slowmo]] as const) { b.classList.toggle("on", v); b.setAttribute("aria-checked", String(v)); }
+    for (const [b, v] of [[this.autoSw, this.prefs.auto], [this.slowSw, this.prefs.slowmo], [this.flySw, this.flyover]] as const) { b.classList.toggle("on", v); b.setAttribute("aria-checked", String(v)); }
     this.slow.classList.toggle("on", this.prefs.slowmo);
     this.slow.setAttribute("aria-pressed", String(this.prefs.slowmo));
   }

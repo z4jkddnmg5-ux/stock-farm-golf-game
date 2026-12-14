@@ -1485,6 +1485,8 @@ export class World {
     this.scene.add(m);
     this.cupPulses.push({ m, t: 0, life: kind === "drop" ? 0.7 : 0.55, r1: kind === "drop" ? 0.2 : 0.15 });
   }
+  /** where the camera is heading (the pose the last setCamera asked for) */
+  cameraTarget(): { pos: THREE.Vector3; look: THREE.Vector3 } { return { pos: this.camPosT.clone(), look: this.camLookT.clone() }; }
   setCamera(pos: THREE.Vector3, look: THREE.Vector3, snap = false, speed = 3): void {
     this.camPosT.copy(pos); this.camLookT.copy(look); this.camSpeed = speed;
     if (snap) { this.camPos.copy(pos); this.camLook.copy(look); }
