@@ -359,7 +359,9 @@ export function recommendPower(course: CourseLike, ball: V3, clubId: ClubId, yaw
   const run = (pw: number) => simulateShot(course, ball, { club: clubId, power: pw, accuracy: 0, yaw, wind: { x: 0, z: 0 }, lie }, { noTrees: true, noCup: true, maxTime: 20 });
   const full = run(1);
   const along = (r: ShotResult) => (r.final.x - ball.x) * Math.sin(yaw) - (r.final.z - ball.z) * Math.cos(yaw);
-  if (full.penalty === null && along(full) < target) return 1;
+  // full power only when it really is the longest shot on offer: from a lip-bound bunker lie a full swing can die at the face (a 0.3 m "carry"),
+  // and the pin is then reachable with a softer one, so fall through to the search instead of recommending the failed full swing
+  if (full.penalty === null && along(full) < target && along(full) > Math.min(3, target * 0.3)) return 1;
   for (let i = 0; i < 14; i++) {
     const mid = (lo + hi) / 2;
     const r = run(mid);

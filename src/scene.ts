@@ -81,7 +81,13 @@ export class World {
   private puttEdge!: THREE.Mesh;
   private aimEdge!: THREE.Mesh;
   private aimCore!: THREE.Mesh;
+  private aimGround!: THREE.Mesh;
+  private aimBase: THREE.Vector3[] = [];
   private aimPts: THREE.Vector3[] = [];
+  private aimGy: number[] = [];
+  private ringN = new THREE.Vector3(0, 1, 0);
+  private arcVP = new THREE.Matrix4();
+  private arcV4 = new THREE.Vector4();
   private aimRing = 3;
   private targetRing: THREE.Mesh;
   private beads!: THREE.Points;
@@ -186,8 +192,8 @@ export class World {
     const tracerMat = () => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
     const tg = () => {
       const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(2400 * 6), 3));
-      g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(2400 * 6), 3));
+      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(2400 * 6 * 3), 3));
+      g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(2400 * 6 * 4), 4));
       return g;
     };
     this.tracerShade = new THREE.Mesh(tg(), tracerMat());
@@ -224,16 +230,19 @@ export class World {
     const ribbon = (color: string, opacity: number, order: number) => {
       const rg = new THREE.BufferGeometry();
       rg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(300 * 2 * 3), 3));
+      const rc = new THREE.Color(color), ca = new Float32Array(300 * 2 * 4);
+      for (let i = 0; i < 600; i++) { ca[i * 4] = rc.r; ca[i * 4 + 1] = rc.g; ca[i * 4 + 2] = rc.b; ca[i * 4 + 3] = 1; }
+      rg.setAttribute("color", new THREE.BufferAttribute(ca, 4));
       const ri: number[] = [];
       for (let i = 0; i < 299; i++) { const a = i * 2; ri.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
       rg.setIndex(ri);
-      const m = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      const m = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
       m.frustumCulled = false; m.renderOrder = order; m.visible = false;
       this.scene.add(m);
       return m;
     };
-    this.puttEdge = ribbon("#142016", 0.72, 3);
-    this.puttRibbon = ribbon("#fff1c2", 0.92, 4);
+    this.puttEdge = ribbon("#142016", 0.55, 3);
+    this.puttRibbon = ribbon("#fff1c2", 0.95, 4);
     // full-shot aim arc: a dark edge under a brass line, same read from a bunker or the fairway
     const aimStrip = (color: string, opacity: number, order: number) => {
       const n = 200;
@@ -242,14 +251,15 @@ export class World {
       const idx: number[] = [];
       for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
       g.setIndex(idx);
-      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false }));
       m.frustumCulled = false; m.renderOrder = order; m.visible = false;
       this.scene.add(m);
       return m;
     };
     this.aimEdge = aimStrip("#3a2a12", 0.78, 4);
     this.aimCore = aimStrip("#ffe08a", 0.95, 5);
-    this.targetRing = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48), new THREE.MeshBasicMaterial({ color: "#ffd87a", transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    this.aimGround = aimStrip("#ffe08a", 0.38, 3);
+    this.targetRing = new THREE.Mesh(new THREE.RingGeometry(0.74, 1, 48), new THREE.MeshBasicMaterial({ color: "#ffd87a", transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: false, depthTest: false }));
     this.targetRing.renderOrder = 3;
     this.scene.add(this.targetRing);
 
@@ -1167,7 +1177,7 @@ export class World {
   private buildGreenGrid(): { beads: THREE.Points; lines: THREE.LineSegments; mat: THREE.ShaderMaterial } {
     const c = this.course, g = c.data.green;
     const ring = g.ring;
-    const st = 0.75;
+    const st = 1.1;
     const pts: number[] = [], slope: number[] = [], key = new Map<string, number>();
     const minU = Math.min(...ring.map((r) => r[0])) - 2, maxU = Math.max(...ring.map((r) => r[0])) + 2;
     const minV = Math.min(...ring.map((r) => r[1])) - 2, maxV = Math.max(...ring.map((r) => r[1])) + 2;
@@ -1212,11 +1222,11 @@ export class World {
         // brighter along the actual putt line (ball -> cup), calmer elsewhere
         " vec2 ab = uLineB - uLineA; float tl = clamp(dot(position.xz - uLineA, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);",
         " float dl = length(position.xz - uLineA - ab * tl);",
-        " vFocus = mix(0.28, 1.0, 1.0 - smoothstep(1.8, 4.5, dl));",
+        " vFocus = mix(0.16, 0.8, 1.0 - smoothstep(1.4, 3.6, dl));",
         " vec3 p = position; p.xz += d * ph * 0.42 * clamp(pct/2.0, 0.15, 1.0);",
         " vCol = ramp(pct); vA = sin(ph*3.14159);",
         " vec4 mv = modelViewMatrix * vec4(p,1.0);",
-        " gl_PointSize = clamp(uScale * 11.0 / -mv.z, 2.5, 13.0) * mix(0.8, 1.15, vFocus);",
+        " gl_PointSize = clamp(uScale * 6.0 / -mv.z, 2.0, 7.0) * mix(0.8, 1.1, vFocus);",
         " gl_Position = projectionMatrix * mv;",
         "}",
       ].join("\n"),
@@ -1341,36 +1351,47 @@ export class World {
   private updateTracer(): void {
     const pts = this.tracerPts;
     const cam = this.camera.position;
-    const write = (mesh: THREE.Mesh, widthK: number, rgb: (f: number) => [number, number, number]) => {
+    // a comet: thin, tapered and fading toward the tail, a few px wide at the ball, gone before it reaches the lens
+    const L = this.inFlight ? 75 : 260;
+    const seg: number[] = new Array(pts.length).fill(0); // path distance from the head
+    for (let i = pts.length - 2; i >= 0; i--) seg[i] = seg[i + 1]! + pts[i]!.distanceTo(pts[i + 1]!);
+    const write = (mesh: THREE.Mesh, widthK: number, alphaK: number, rgb: [number, number, number]) => {
       const geo = mesh.geometry;
       const pos = geo.attributes.position!.array as Float32Array;
       const col = geo.attributes.color!.array as Float32Array;
       let n = 0;
-      for (let i = 1; i < pts.length; i++) {
+      const dir = new THREE.Vector3(), toCam = new THREE.Vector3(), side = new THREE.Vector3();
+      const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+      const tail = (i: number) => Math.max(0, 1 - seg[i]! / L);
+      for (let i = 1; i < pts.length && n + 6 <= 2400 * 6; i++) {
         const a = pts[i - 1]!, b = pts[i]!;
-        const dir = b.clone().sub(a);
+        const ta = tail(i - 1), tb = tail(i);
+        if (tb <= 0.004) continue;
+        dir.subVectors(b, a);
         if (dir.lengthSq() < 1e-8) continue;
         dir.normalize();
-        const toCam = cam.clone().sub(a);
+        toCam.subVectors(cam, a);
         if (toCam.lengthSq() < 1e-8) continue;
         toCam.normalize();
-        const sideA = dir.clone().cross(toCam);
-        if (sideA.lengthSq() < 1e-8) continue;
-        sideA.normalize();
+        side.crossVectors(dir, toCam);
+        if (side.lengthSq() < 1e-8) continue;
+        side.normalize();
         const da = a.distanceTo(cam), db = b.distanceTo(cam);
-        // a few pixels wide at any distance, never a ribbon that fills the frame
-        const w = (d: number) => Math.min(0.55, Math.max(0.025, d * 0.0042)) * widthK;
-        const near = (d: number) => Math.min(1, Math.max(0.62, (d - 0.25) / 5));
-        const ua = (i - 1) / pts.length, ub = i / pts.length;
-        const fa = (0.55 + 0.45 * ua) * near(da), fb = (0.55 + 0.45 * ub) * near(db);
-        const wa = w(da), wb = w(db);
-        const quad = [a.clone().addScaledVector(sideA, wa), a.clone().addScaledVector(sideA, -wa), b.clone().addScaledVector(sideA, wb), b.clone().addScaledVector(sideA, -wb)];
-        const order = [0, 1, 2, 2, 1, 3];
-        const fade = [fa, fa, fb, fb];
-        for (const o of order) {
-          pos[n * 3] = quad[o]!.x; pos[n * 3 + 1] = quad[o]!.y; pos[n * 3 + 2] = quad[o]!.z;
-          const c = rgb(fade[o]!);
-          col[n * 3] = c[0]; col[n * 3 + 1] = c[1]; col[n * 3 + 2] = c[2];
+        // half-width in world units ~ 1.5 px at the head, tapering to a hair; screen-space constant with distance
+        const w = (d: number, t: number) => Math.max(0.004, d * 0.0017) * widthK * (0.1 + 0.9 * t);
+        const al = (d: number, t: number) => alphaK * Math.pow(t, 1.25) * sm(2.5, 10, d);
+        const wa = w(da, ta), wb = w(db, tb);
+        const fa = al(da, ta), fb = al(db, tb);
+        const q = [
+          [a.x + side.x * wa, a.y + side.y * wa, a.z + side.z * wa, fa],
+          [a.x - side.x * wa, a.y - side.y * wa, a.z - side.z * wa, fa],
+          [b.x + side.x * wb, b.y + side.y * wb, b.z + side.z * wb, fb],
+          [b.x - side.x * wb, b.y - side.y * wb, b.z - side.z * wb, fb],
+        ];
+        for (const o of [0, 1, 2, 2, 1, 3]) {
+          const v = q[o]!;
+          pos[n * 3] = v[0]!; pos[n * 3 + 1] = v[1]!; pos[n * 3 + 2] = v[2]!;
+          col[n * 4] = rgb[0]; col[n * 4 + 1] = rgb[1]; col[n * 4 + 2] = rgb[2]; col[n * 4 + 3] = v[3]!;
           n++;
         }
       }
@@ -1378,27 +1399,10 @@ export class World {
       geo.attributes.position!.needsUpdate = true;
       geo.attributes.color!.needsUpdate = true;
     };
-    write(this.tracerShade, 2.15, (f) => [0.1 * f, 0.07 * f, 0.04 * f]);
-    write(this.tracer, 1, (f) => [1 * f, 0.94 * f, 0.72 * f]);
+    write(this.tracerShade, 1.9, 0.5, [0.06, 0.05, 0.04]);
+    write(this.tracer, 1, 0.96, [1, 0.95, 0.76]);
   }
-  /** Display-only lean for the lofted aim arc: seen from straight behind, the rise and the fall of a steep wedge shot overlap into one
-   *  vertical hairpin. Each point is nudged to the golfer's right in proportion to its height above the ground (zero at launch and at the
-   *  landing ring), so the arc opens up into a readable curve. Physics, landing spot and ring are untouched. */
-  private leanArc(path: V3[], k: number): V3[] {
-    if (path.length < 2 || k <= 0) return path;
-    const a = path[0]!, b = path[path.length - 1]!;
-    let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz);
-    if (l < 1) return path;
-    dx /= l; dz /= l;
-    const rx = -dz, rz = dx;
-    return path.map((q) => {
-      const gy = this.course.inBounds(q.x, q.z) ? this.course.heightAt(q.x, q.z) : a.y;
-      const h = Math.max(0, q.y - gy);
-      return { x: q.x + rx * h * k, y: q.y, z: q.z + rz * h * k };
-    });
-  }
-  showPreview(path: V3[] | null, landing: V3 | null, ringRadius = 3, lean = 0): void {
-    if (path && lean > 0) path = this.leanArc(path, lean);
+  showPreview(path: V3[] | null, landing: V3 | null, ringRadius = 3): void {
     const pg = this.previewDots.geometry;
     const arr = pg.attributes.position!.array as Float32Array;
     let n = 0;
@@ -1411,15 +1415,17 @@ export class World {
         if (acc >= spacing) { acc = 0; arr[n * 3] = b.x; arr[n * 3 + 1] = b.y + 0.05; arr[n * 3 + 2] = b.z; n++; }
       }
     }
-    pg.setDrawRange(0, n);
+    // a full shot is drawn by the brass arc alone (its dots would sit at the true height, not the drawn one)
+    pg.setDrawRange(0, ringRadius >= 1 ? 0 : n);
     pg.attributes.position!.needsUpdate = true;
     (this.previewDots.material as THREE.PointsMaterial).size = ringRadius < 1 ? 0.16 : Math.max(0.18, ringRadius * 0.12);
     this.updatePuttRibbon(ringRadius < 1 ? path : null);
-    this.aimPts = [];
+    this.aimPts = []; this.aimGy = [];
     if (path && path.length > 1 && ringRadius >= 1) {
       const push = (p: V3, lift: number) => {
         const gy = this.course.inBounds(p.x, p.z) ? this.course.heightAt(p.x, p.z) : p.y;
         this.aimPts.push(new THREE.Vector3(p.x, Math.max(p.y, gy) + lift, p.z));
+        this.aimGy.push(gy + lift);
       };
       push(path[0]!, 0.18);
       let acc = 0;
@@ -1436,15 +1442,78 @@ export class World {
     if (landing) {
       const nrm = this.course.normalAt(landing.x, landing.z);
       this.targetRing.position.set(landing.x, this.course.heightAt(landing.x, landing.z) + 0.08, landing.z);
-      this.targetRing.lookAt(landing.x + nrm.x, this.targetRing.position.y + nrm.y, landing.z + nrm.z);
+      this.ringN.set(nrm.x, nrm.y, nrm.z);
+      this.tiltRing();
       this.targetRing.scale.setScalar(ringRadius);
     }
   }
   /** Brass aim arc, a few pixels wide at any distance, cleared of the sand. */
+  /** Tunables of the drawn (display-only) aim arc. */
+  arcOvershoot = 0; // how far (NDC) the drawn apex may stand above the landing ring on screen
+  arcMargin = 0.1; // NDC: how far below the ring the drawn line stays at the ball end, falling to zero at the ring
+  arcBow = 0.05; // sideways bow of the arch as a fraction of the ball -> ring distance
+  /** Display-only. From straight behind, the rise and the fall of a lofted shot lie on one vertical line: a hairpin that folds back on itself.
+   *  The drawn height above the ground is scaled so the apex stays modest on screen (the line never doubles back vertically), and the line
+   *  bows gently to the golfer's right (zero at the ball and at the ring) so it reads as ONE smooth arch from the ball to the landing ring.
+   *  Physics, the landing spot and the ring are untouched. */
+  private displayArc(): THREE.Vector3[] {
+    const src = this.aimPts, gy = this.aimGy;
+    if (src.length < 3) return src;
+    this.camera.updateMatrixWorld();
+    this.arcVP.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert());
+    const out = src.map((v) => v.clone());
+    this.aimBase = src.map((v) => v.clone());
+    const a = src[0]!, b = src[src.length - 1]!;
+    let dx = b.x - a.x, dz = b.z - a.z; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
+    const rx = -dz, rz = dx;
+    const v4 = this.arcV4;
+    // height above the straight ground chord ball -> ring (the terrain's own bumps must not wobble the drawn line)
+    const n1 = src.length - 1, g0 = gy[0]!, g1 = gy[n1]!;
+    const hs = src.map((q, i) => Math.max(0, q.y - (g0 + (g1 - g0) * (i / n1))));
+    // progress along the ground (the path is sampled evenly in 3D length, near the apex that is not even in ground distance)
+    const sg: number[] = [0];
+    for (let i = 1; i < src.length; i++) sg.push(sg[i - 1]! + Math.hypot(src[i]!.x - src[i - 1]!.x, src[i]!.z - src[i - 1]!.z));
+    const tot = sg[n1]! || 1;
+    const bow = Math.min(10, Math.max(0, this.arcBow * dl));
+    const apply = (c: number) => {
+      for (let i = 0; i < src.length; i++) {
+        const s = sg[i]! / tot;
+        const lin = g0 + (g1 - g0) * s;
+        const lat = bow * 4 * s * (1 - s);
+        out[i]!.set(src[i]!.x + rx * lat, lin + hs[i]! * c, src[i]!.z + rz * lat);
+        this.aimBase[i]!.set(src[i]!.x + rx * lat, lin + 0.04, src[i]!.z + rz * lat);
+      }
+    };
+    // the drawn line must keep climbing on screen toward the ring: at progress s it may not stand higher than the ring minus a margin that
+    // shrinks to zero at the ring (so it never plateaus or doubles back, and arrives into the ring rather than sliding in sideways)
+    const over = () => {
+      const ys: number[] = [];
+      let end = 0;
+      for (let i = 0; i < out.length; i++) {
+        v4.set(out[i]!.x, out[i]!.y, out[i]!.z, 1).applyMatrix4(this.arcVP);
+        const y = v4.w <= 0.05 ? -9 : v4.y / v4.w;
+        ys.push(y); end = y;
+      }
+      let m = -Infinity;
+      for (let i = 0; i < ys.length; i++) {
+        const s = sg[i]! / tot;
+        m = Math.max(m, ys[i]! - (end - this.arcMargin * (1 - s) * (1 - s)));
+      }
+      return m;
+    };
+    apply(1);
+    if (over() <= this.arcOvershoot) return out;
+    let lo = 0.02, hi = 1;
+    apply(lo);
+    if (over() > this.arcOvershoot) return out;
+    for (let k = 0; k < 8; k++) { const mid = (lo + hi) / 2; apply(mid); if (over() > this.arcOvershoot) hi = mid; else lo = mid; }
+    apply(lo);
+    return out;
+  }
   private drawAimArc(): void {
-    const pts = this.aimPts;
+    const pts = this.displayArc();
     const cam = this.camera.position;
-    const fill = (mesh: THREE.Mesh, widthK: number) => {
+    const fill = (mesh: THREE.Mesh, widthK: number, pts: THREE.Vector3[]) => {
       if (pts.length < 2) { mesh.visible = false; return; }
       const arr = mesh.geometry.attributes.position!.array as Float32Array;
       const n = Math.min(pts.length, 200);
@@ -1468,8 +1537,18 @@ export class World {
       mesh.geometry.attributes.position!.needsUpdate = true;
       mesh.visible = true;
     };
-    fill(this.aimEdge, 1.65);
-    fill(this.aimCore, 1);
+    fill(this.aimEdge, 1.65, pts);
+    fill(this.aimCore, 1, pts);
+    // the same bowed line lying on the grass: the lifted arch above it reads as a lofted ribbon, not a stick
+    fill(this.aimGround, 1, this.aimBase.length === pts.length ? this.aimBase : []);
+  }
+  /** The landing ring lies on the ground, which from a low camera is a hair-thin sliver: lean it toward the lens so it reads as a ring. */
+  private tiltRing(): void {
+    const r = this.targetRing;
+    if (!r.visible) return;
+    const toCam = this.camera.position.clone().sub(r.position).normalize();
+    const n = this.ringN.clone().lerp(toCam, 0.8).normalize();
+    r.lookAt(r.position.x + n.x, r.position.y + n.y, r.position.z + n.z);
   }
   private updatePuttRibbon(path: V3[] | null): void {
     const fill = (m: THREE.Mesh, width: number) => {
@@ -1480,20 +1559,27 @@ export class World {
       if (pts[pts.length - 1] !== path[path.length - 1]) pts.push(path[path.length - 1]!);
       const arr = m.geometry.attributes.position!.array as Float32Array;
       const n = Math.min(pts.length, 299);
+      const col = m.geometry.attributes.color as THREE.BufferAttribute;
+      let run = 0;
       for (let i = 0; i < n; i++) {
         const a = pts[Math.max(0, i - 1)]!, b = pts[Math.min(n - 1, i + 1)]!;
         let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-        const w = width * (1 - 0.35 * (i / Math.max(1, n - 1)));
+        if (i > 0) { const q = pts[i - 1]!, c = pts[i]!; run += Math.hypot(c.x - q.x, c.z - q.z); }
+        // a hair-thin line that fades in over the first metre off the ball (never a plank)
+        const fade = Math.min(1, run / 0.9);
+        col.setW(i * 2, fade); col.setW(i * 2 + 1, fade);
+        const w = width * (1 - 0.3 * (i / Math.max(1, n - 1)));
         const p = pts[i]!;
         arr[i * 6] = p.x - dz * w; arr[i * 6 + 1] = p.y + 0.02; arr[i * 6 + 2] = p.z + dx * w;
         arr[i * 6 + 3] = p.x + dz * w; arr[i * 6 + 4] = p.y + 0.02; arr[i * 6 + 5] = p.z - dx * w;
       }
       m.geometry.setDrawRange(0, Math.max(0, (n - 1) * 6));
       m.geometry.attributes.position!.needsUpdate = true;
+      col.needsUpdate = true;
       m.visible = n > 1;
     };
-    fill(this.puttEdge, 0.13);
-    fill(this.puttRibbon, 0.062);
+    fill(this.puttEdge, 0.019);
+    fill(this.puttRibbon, 0.0115);
   }
   /** impact effects: turf divot + dust, landing puffs, sand explosion, water spray with an expanding ripple, needle shower */
   puff(p: V3, kind: "sand" | "leaves" | "splash" | "grass" | "land"): void {
@@ -1595,10 +1681,11 @@ export class World {
     this.greenGridVisible += (this.greenGridTarget - this.greenGridVisible) * (1 - Math.exp(-dt * 4));
     this.beadMat.uniforms.uTime!.value = this.time;
     this.beadMat.uniforms.uAlpha!.value = this.greenGridVisible;
-    (this.gridLines.material as THREE.LineBasicMaterial).opacity = this.greenGridVisible * 0.38;
+    (this.gridLines.material as THREE.LineBasicMaterial).opacity = this.greenGridVisible * 0.16;
     this.beads.visible = this.gridLines.visible = this.greenGridVisible > 0.01;
     (this.targetRing.material as THREE.MeshBasicMaterial).opacity = 0.6 + Math.sin(this.time * 5) * 0.25;
     if (this.aimPts.length) this.drawAimArc();
+    this.tiltRing();
     if (this.targetRing.visible) {
       const dist = Math.max(1, this.camera.position.distanceTo(this.targetRing.position));
       this.targetRing.scale.setScalar(Math.min(this.aimRing, Math.max(1.5, dist * 0.05)));

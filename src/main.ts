@@ -565,10 +565,6 @@ function aimCamera(snap = false): void {
   // classic 3rd-person view behind Tanner: on the target line, Tanner just left of centre, ball + line + landing area open
   const look = clubId === "P" ? Math.min(d, 6) : Math.min(Math.max(d, 40), club(clubId).carryYd * YD * 0.9);
   const cf = thirdPersonCam(ball, dir, clubCategory(clubId), groundAt, look);
-  if (lie === "bunker" && clubId !== "P") {
-    // a steep bunker shot climbs far above a low camera: step back, rise a little and tilt up so the whole aim arc stays in frame
-    cf.pos.x -= dir.x * 1.2; cf.pos.z -= dir.z * 1.2; cf.pos.y += 1.1; cf.look.y += 3.6;
-  }
   void by;
   world.setCamera(cf.pos, cf.look, snap, 4);
 }
@@ -633,6 +629,8 @@ function previewCourse(): CourseLike {
   };
 }
 
+/** Carry (yds) of the shot the preview arc shows: what the club box reads, so it agrees with the arc and the distance to the pin. */
+let plannedCarryYd: number | null = null;
 function refreshPreview(): void {
   previewDirty = false;
   const d = Math.hypot(course.pin.x - ball.x, course.pin.z - ball.z);
@@ -651,10 +649,14 @@ function refreshPreview(): void {
       breakRead = breakFromPath(ball, course.pin, sr.path);
     }
   } else {
-    const r = simulateShot(previewCourse(), ball, { club: clubId, power: 1, accuracy: 0, yaw, wind: { x: 0, z: 0 }, lie }, { stopAtLanding: true, noTrees: true, noCup: true });
+    // the arc is the shot the meter's gold tick asks for (carry to the pin), not the full club distance
+    const r = simulateShot(previewCourse(), ball, { club: clubId, power: recommended, accuracy: 0, yaw, wind: { x: 0, z: 0 }, lie }, { stopAtLanding: true, noTrees: true, noCup: true });
     const land = r.path[r.path.length - 1]!;
-    // from a bunker the lofted arc is seen straight from behind: lean it sideways (display only) so it reads as an arc, not a hairpin
-    world.showPreview(r.path, land, 2 + club(clubId).carryYd * 0.012, lie === "bunker" ? 1 : 0);
+    const carryYd = Math.hypot(land.x - ball.x, land.z - ball.z) / YD;
+    plannedCarryYd = Math.round(carryYd);
+    // a ball jammed against a lip lands at once: no arc and ring to draw for that
+    if (carryYd < 0.8) world.showPreview(null, null, 3);
+    else world.showPreview(r.path, land, Math.max(1.3, 1.6 + carryYd * 0.012));
   }
   updateHud();
 }
@@ -702,7 +704,7 @@ function updateHud(): void {
   }
   const c = club(clubId);
   $("club-name").textContent = c.name;
-  $("club-dist").textContent = c.id === "P" ? fmtDist(d, true) : c.carryYd + " yds";
+  $("club-dist").textContent = c.id === "P" ? fmtDist(d, true) : (plannedCarryYd ?? c.carryYd) + " yds";
   ($("tick") as HTMLElement).style.left = (16 + recommended * 84) + "%";
   $("tick").classList.toggle("hide", mode !== "aim" && mode !== "swing");
   $("btn-green").classList.toggle("on", camMode === "green");
@@ -770,7 +772,7 @@ function strike(): void {
     if (accTxt) toast(accTxt, Math.round(power * 100) + "% power", pure);
   };
   impactDelay = golfer.anim.startDownswing(power);
-  mode = "flight"; shotT = 0; shotEvt = 0; landedAt = -1; fast = false;
+  mode = "flight"; shotT = 0; shotEvt = 0; landedAt = -1; fast = false; flightCam = null;
   camMode = "play";
   world.clearTracer();
   world.showPreview(null, null);
@@ -819,6 +821,62 @@ function tick(dt: number): void {
   }
 }
 
+interface FlightCam { side: number; back: number; up: number }
+let flightCam: FlightCam | null = null;
+/** Camera for a full shot in the air: behind the ball along the aim line, raised, and offset sideways (positive = right). */
+function flightCamAt(p: V3, o: V3, fc: FlightCam, rolled: boolean): THREE.Vector3 {
+  const dl = aimDir(yaw);
+  const carry = shot ? shot.carry : 100;
+  const ad = (p.x - o.x) * dl.x + (p.z - o.z) * dl.z;
+  const back = (rolled ? 18 : Math.min(52, Math.max(22, 16 + carry * 0.14))) * fc.back;
+  const side = back * fc.side;
+  const cx = o.x + dl.x * (ad - back) - dl.z * side, cz = o.z + dl.z * (ad - back) + dl.x * side;
+  const gnd = course.inBounds(cx, cz) ? course.heightAt(cx, cz) : o.y;
+  const cy = rolled ? Math.max(gnd + 2.5, p.y + 3.5) : Math.max(o.y + (5 + back * 0.18) * fc.up, gnd + 2.5);
+  return new THREE.Vector3(cx, cy, cz);
+}
+/** Real pines stand on the tee boxes: choose, once per shot, the offset side / distance / height whose camera is not inside a tree and
+ *  whose sight line to the ball stays clear (the sideways offset itself is what makes the arc's curve visible, so straight-behind is the last resort). */
+function pickFlightCam(r: ShotResult, o: V3): FlightCam {
+  const cands: (FlightCam & { pen: number })[] = [
+    { side: 0.28, back: 1, up: 1, pen: 0 }, { side: -0.28, back: 1, up: 1, pen: 0.04 },
+    { side: 0.28, back: 1, up: 1.7, pen: 0.1 }, { side: -0.28, back: 1, up: 1.7, pen: 0.14 },
+    { side: 0.16, back: 1, up: 1, pen: 0.12 }, { side: -0.16, back: 1, up: 1, pen: 0.16 },
+    { side: 0.28, back: 0.7, up: 1, pen: 0.2 }, { side: -0.28, back: 0.7, up: 1, pen: 0.24 },
+    { side: 0.16, back: 1, up: 1.7, pen: 0.3 }, { side: -0.16, back: 1, up: 1.7, pen: 0.34 },
+    { side: 0, back: 1, up: 1.7, pen: 0.6 }, { side: 0, back: 1, up: 1, pen: 0.8 },
+  ];
+  const land = r.events.find((e) => e.type === "land");
+  const tl = land ? land.t : r.duration;
+  const pts = [0.12, 0.3, 0.5, 0.7, 0.9].map((k) => samplePath(r, tl * k));
+  let best = cands[0]!, bestS = Infinity;
+  const trees = course.trees;
+  for (const c of cands) {
+    let s = c.pen;
+    for (const p of pts) {
+      const cp = flightCamAt(p, o, c, false);
+      let blocked = 0;
+      for (const tr of trees) {
+        if (Math.abs(tr.x - cp.x) < 18 && Math.abs(tr.z - cp.z) < 18) {
+          if (cp.y > tr.y0 - 1 && cp.y < tr.y0 + tr.h + 3 && Math.hypot(tr.x - cp.x, tr.z - cp.z) < tr.r * 1.7 + 3) { s += 4; break; }
+        }
+      }
+      for (let k = 1; k <= 12; k++) {
+        const f = k / 13, x = cp.x + (p.x - cp.x) * f, y = cp.y + (p.y - cp.y) * f, z = cp.z + (p.z - cp.z) * f;
+        for (const tr of trees) {
+          if (Math.abs(tr.x - x) > 7 || Math.abs(tr.z - z) > 7) continue;
+          if (y > tr.y0 + tr.h || y < tr.y0 + tr.h * 0.2) continue;
+          if (Math.hypot(tr.x - x, tr.z - z) < tr.r * (1 - (y - tr.y0) / tr.h * 0.5) + 0.5) { blocked++; break; }
+        }
+      }
+      s += blocked / 12;
+    }
+    if (s < bestS) { bestS = s; best = c; }
+  }
+  (window as unknown as { __flightCam: unknown }).__flightCam = { ...best, score: +bestS.toFixed(2) };
+  return best;
+}
+
 function flightTick(dt: number): void {
   const r = shot!;
   if (pendingImpact) return; // ball sits until the club gets there
@@ -849,17 +907,12 @@ function flightTick(dt: number): void {
     const dir = aimDir(yaw);
     world.setCamera(new THREE.Vector3(p.x - dir.x * 2.8, course.heightAt(p.x - dir.x * 2.8, p.z - dir.z * 2.8) + 1.05, p.z - dir.z * 2.8), new THREE.Vector3(p.x + dir.x * 2, p.y, p.z + dir.z * 2), false, 3);
   } else if (shotT > 0.42) { // hold the address view through impact, then stay with the ball
-    const v = samplePath(r, Math.max(0, shotT - 0.16));
-    let hx = p.x - v.x, hz = p.z - v.z; const hl = Math.hypot(hx, hz);
-    if (hl < 0.05) { const d = aimDir(yaw); hx = d.x; hz = d.z; } else { hx /= hl; hz /= hl; }
-    const back = landedAt >= 0 ? 8 : 11;
-    const up = landedAt >= 0 ? 2.6 : 3.2;
-    world.setCamera(
-      new THREE.Vector3(p.x - hx * back, p.y + up, p.z - hz * back),
-      new THREE.Vector3(p.x, p.y + 0.25, p.z),
-      false,
-      landedAt >= 0 ? 5 : 9,
-    );
+    // elevated down-the-line view, set off to the side of the target line: the arc's curve shows against the sky near the apex
+    const o = samplePath(r, 0);
+    if (!flightCam) flightCam = pickFlightCam(r, o);
+    const rolled = landedAt >= 0;
+    const cp = flightCamAt(p, o, flightCam, rolled);
+    world.setCamera(cp, new THREE.Vector3(p.x, p.y + 0.25, p.z), false, rolled ? 4.5 : 8);
   }
   if (shotT >= r.duration) finishShot(r);
 }
