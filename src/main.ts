@@ -8,7 +8,7 @@ import { Sfx } from "./audio";
 import { CLUBS, YD, aimDir, autoSelectClub, clearLipClub, club, recommendPower, simulateShot, yawTo, type ClubId, type CourseLike, type ShotResult } from "./physics";
 import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } from "./scoring";
 import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
-import { Golfer, clubCategory, thirdPersonCam } from "./golfer";
+import { Golfer, clubCategory, thirdPersonCam, straightOnDir, frameUse } from "./golfer";
 import { availableGolfers, loadGolferChoice, saveGolferChoice, type GolferDef } from "./golfers";
 import { BAND_ORDER, PUTT_BANDS, PuttSession, RangeSession, breakFromPath, cupSpots, mulberry32, puttSpot, rangeTargets, targetFor, type PracticeKind, type PuttBand, type RangeTarget } from "./practice";
 
@@ -820,7 +820,7 @@ function strike(): void {
     if (accTxt) toast(accTxt, Math.round(power * 100) + "% power", pure);
   };
   impactDelay = golfer.anim.startDownswing(power);
-  mode = "flight"; shotT = 0; shotEvt = 0; landedAt = -1; fast = false; flightCam = null;
+  mode = "flight"; shotT = 0; shotEvt = 0; landedAt = -1; fast = false; flightCam = null; chaseExtra = 0;
   camMode = "play";
   world.clearTracer();
   world.showPreview(null, null);
@@ -872,16 +872,34 @@ function tick(dt: number): void {
 interface FlightCam { side: number; back: number; up: number } // side is always 0: the camera never leaves the target line
 let flightCam: FlightCam | null = null;
 /** Camera for a full shot in the air: directly behind the ball on the target line (no lateral offset), raised, looking down the line. */
-function flightCamAt(p: V3, o: V3, fc: FlightCam, rolled: boolean): THREE.Vector3 {
+let chaseExtra = 0; // extra pull-back (m) so an off-line ball stays in frame without turning the view
+function halfFovs(): [number, number] {
+  const c = world.camera, v = THREE.MathUtils.degToRad(c.fov) / 2;
+  return [Math.atan(Math.tan(v) * c.aspect), v];
+}
+/** Ground height under a camera spot (never let the lens dip into the turf). */
+function camGround(cx: number, cz: number, fallback: number): number { return course.inBounds(cx, cz) ? course.heightAt(cx, cz) : fallback; }
+/** Camera for a full shot in the air: directly behind the ball on the target line (no lateral offset), raised, looking down the line. */
+function flightCamAt(p: V3, o: V3, fc: FlightCam): THREE.Vector3 {
   const dl = aimDir(yaw);
   const carry = shot ? shot.carry : 100;
   const ad = (p.x - o.x) * dl.x + (p.z - o.z) * dl.z;
-  const back = (rolled ? 18 : Math.min(52, Math.max(22, 16 + carry * 0.14))) * fc.back;
-  const side = back * fc.side;
-  const cx = o.x + dl.x * (ad - back) - dl.z * side, cz = o.z + dl.z * (ad - back) + dl.x * side;
-  const gnd = course.inBounds(cx, cz) ? course.heightAt(cx, cz) : o.y;
-  const cy = rolled ? Math.max(gnd + 2.5, p.y + 3.5) : Math.max(o.y + (5 + back * 0.18) * fc.up, gnd + 2.5);
+  const back = Math.min(52, Math.max(22, 16 + carry * 0.14)) * fc.back + chaseExtra;
+  const cx = o.x + dl.x * (ad - back), cz = o.z + dl.z * (ad - back);
+  const cy = Math.max(o.y + (5 + back * 0.18) * fc.up, camGround(cx, cz, o.y) + 2.5);
   return new THREE.Vector3(cx, cy, cz);
+}
+/** Landing / roll / rest view: camera behind the ball on the ball-to-pin line, facing the pin (the next-shot view, straight on). */
+function pinLineCam(b: V3, back: number, up: number): { pos: THREE.Vector3; look: THREE.Vector3 } {
+  const pin = course.pin;
+  let dx = pin.x - b.x, dz = pin.z - b.z; const l = Math.hypot(dx, dz);
+  if (l < 0.6) { const a = aimDir(yaw); dx = a.x; dz = a.z; } else { dx /= l; dz /= l; }
+  const cx = b.x - dx * (back + chaseExtra * 0.4), cz = b.z - dz * (back + chaseExtra * 0.4);
+  const cy = Math.max(b.y + up + chaseExtra * 0.12, camGround(cx, cz, b.y) + 1.6);
+  const ld = Math.max(Math.min(l, 60), 12);
+  const lx = b.x + dx * ld, lz = b.z + dz * ld;
+  const ly = clubId === "P" ? camGround(lx, lz, b.y) + 0.3 : Math.min(camGround(lx, lz, b.y) + 1.5, cy - ld * 0.08);
+  return { pos: new THREE.Vector3(cx, cy, cz), look: new THREE.Vector3(lx, ly, lz) };
 }
 /** Real pines stand on the tee boxes: choose, once per shot, the distance / height (never a lateral offset) whose camera is not inside a tree and
  *  whose sight line to the ball stays clear. */
@@ -899,7 +917,7 @@ function pickFlightCam(r: ShotResult, o: V3): FlightCam {
   for (const c of cands) {
     let s = c.pen;
     for (const p of pts) {
-      const cp = flightCamAt(p, o, c, false);
+      const cp = flightCamAt(p, o, c);
       let blocked = 0;
       for (const tr of trees) {
         if (Math.abs(tr.x - cp.x) < 18 && Math.abs(tr.z - cp.z) < 18) {
@@ -920,6 +938,17 @@ function pickFlightCam(r: ShotResult, o: V3): FlightCam {
   }
   (window as unknown as { __flightCam: unknown }).__flightCam = { ...best, score: +bestS.toFixed(2) };
   return best;
+}
+
+/** Putt after it drops into the cup / stops: behind the ball on the ball-to-pin line (straight on). */
+function puttRollCam(p: V3): void {
+  const f = pinLineCam(p, 4.6, 1.9);
+  world.setCamera(f.pos, f.look, false, 2.5);
+}
+/** After the shot: the rest view is behind the ball on the ball-to-pin line, facing the pin. */
+function restCam(at: V3 = ball): void {
+  const f = pinLineCam(at, clubId === "P" ? 4.6 : 15, clubId === "P" ? 1.9 : 6.5);
+  world.setCamera(f.pos, f.look, false, 2.5);
 }
 
 function flightTick(dt: number): void {
@@ -947,17 +976,30 @@ function flightTick(dt: number): void {
   world.focusShadow(p);
   world.inFlight = landedAt < 0 && clubId !== "P";
   if (landedAt < 0) world.addTracerPoint(p);
-  // camera: launch view for a beat, then chase
+  // camera: launch view for a beat, then chase. The view stays straight on: pitch follows the ball, yaw is clamped to +-8 deg of the line.
+  const [halfH, halfV] = halfFovs();
   if (clubId === "P") {
-    const dir = aimDir(yaw);
-    world.setCamera(new THREE.Vector3(p.x - dir.x * 2.8, course.heightAt(p.x - dir.x * 2.8, p.z - dir.z * 2.8) + 1.05, p.z - dir.z * 2.8), new THREE.Vector3(p.x + dir.x * 2, p.y, p.z + dir.z * 2), false, 3);
+    if (landedAt < 0) {
+      const dir = aimDir(yaw);
+      const cx = p.x - dir.x * 2.8, cz = p.z - dir.z * 2.8;
+      world.setCamera(new THREE.Vector3(cx, course.heightAt(cx, cz) + 1.05, cz), new THREE.Vector3(p.x + dir.x * 2, p.y, p.z + dir.z * 2), false, 3);
+    } else puttRollCam(p);
   } else if (shotT > 0.42) { // hold the address view through impact, then stay with the ball
-    // elevated down-the-line view, always on the target line behind the ball
     const o = samplePath(r, 0);
     if (!flightCam) flightCam = pickFlightCam(r, o);
-    const rolled = landedAt >= 0;
-    const cp = flightCamAt(p, o, flightCam, rolled);
-    world.setCamera(cp, new THREE.Vector3(p.x, p.y + 0.25, p.z), false, rolled ? 4.5 : 8);
+    if (landedAt < 0) {
+      const cp = flightCamAt(p, o, flightCam);
+      const fwd = straightOnDir(cp, p, aimDir(yaw));
+      const look = cp.clone().addScaledVector(fwd, 60);
+      world.setCamera(cp, look, false, 8);
+      const use = frameUse(cp, p, fwd, halfH, halfV);
+      chaseExtra = use > 0.8 ? Math.min(70, chaseExtra + (use - 0.8) * 40 * dt) : Math.max(0, chaseExtra - 6 * dt);
+    } else {
+      const f = pinLineCam(p, 15, 6.5);
+      world.setCamera(f.pos, f.look, false, 3);
+      const use = frameUse(f.pos, p, f.look.clone().sub(f.pos), halfH, halfV);
+      chaseExtra = use > 0.8 ? Math.min(70, chaseExtra + (use - 0.8) * 40 * dt) : chaseExtra;
+    }
   }
   if (shotT >= r.duration) finishShot(r);
 }
@@ -999,6 +1041,7 @@ function finishShot(r: ShotResult): void {
     toast(clubId === "P" ? fmtDist(d, true) + " left" : head + " · " + moved + " yds", clubId === "P" ? head : fmtDist(d, surf === "green") + " to the pin");
   }
   mode = "settle"; settleT = r.penalty ? 1.8 : 1.15;
+  if (!r.holed) restCam();
   lie = surf;
   updateHud();
 }
@@ -1022,6 +1065,7 @@ function finishPractice(r: ShotResult): void {
       "<footer>" + club(clubId).name + " avg · " + avg.carry + " carry · " + avg.total + " total · " + avg.n + (avg.n === 1 ? " ball" : " balls") + "</footer>";
     card.classList.remove("hide");
     mode = "settle"; settleT = 3.2;
+    if (!r.holed) restCam(at);
   } else if (gameMode === "putting" && putt) {
     const startD = Math.hypot(course.pin.x - shotStart.x, course.pin.z - shotStart.z) / 0.3048;
     putt.session.record(putt.band, r.holed);
@@ -1036,6 +1080,7 @@ function finishPractice(r: ShotResult): void {
       toast(left < 1 ? "Lipped by an inch" : Math.round(left) + " ft " + (long ? "past" : "short"), Math.round(startD) + " ft putt · " + putt.session.pct + "% made");
     }
     mode = "settle"; settleT = r.holed ? 2.2 : 1.9;
+    if (!r.holed) restCam(at);
   }
   updateHud();
 }

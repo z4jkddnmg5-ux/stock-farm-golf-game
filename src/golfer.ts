@@ -169,6 +169,32 @@ export function layerWeights(s: Sample): [number, number, number] {
 }
 
 // ---------------- camera ----------------
+export const VIEW_YAW_MAX = THREE.MathUtils.degToRad(8);
+/** View direction for the in-flight camera: the target line (unit xz), pitched up/down to follow the ball, with the yaw toward an
+ *  off-line ball eased in and clamped to +-VIEW_YAW_MAX so the view stays straight on. */
+export function straightOnDir(cam: { x: number; y: number; z: number }, ball: { x: number; y: number; z: number }, line: { x: number; z: number }, maxYaw = VIEW_YAW_MAX): THREE.Vector3 {
+  const rx = -line.z, rz = line.x;
+  const vx = ball.x - cam.x, vz = ball.z - cam.z;
+  const along = vx * line.x + vz * line.z, lat = vx * rx + vz * rz;
+  const want = along > 0.5 ? Math.atan2(lat, along) : 0;
+  const yaw = maxYaw * Math.tanh(want / maxYaw) * 0.98; // follows small angles, saturates at the clamp
+  const hd = Math.hypot(vx, vz) || 1;
+  const pitch = Math.atan2(ball.y + 0.25 - cam.y, Math.max(hd, 1));
+  const fx = line.x * Math.cos(yaw) + rx * Math.sin(yaw), fz = line.z * Math.cos(yaw) + rz * Math.sin(yaw);
+  return new THREE.Vector3(fx * Math.cos(pitch), Math.sin(pitch), fz * Math.cos(pitch));
+}
+/** How far the ball sits off the view direction, as a fraction of the half field of view (1 = frame edge), horizontally and vertically. */
+export function frameUse(cam: THREE.Vector3, ball: { x: number; y: number; z: number }, fwd: THREE.Vector3, halfH: number, halfV: number): number {
+  const vx = ball.x - cam.x, vy = ball.y - cam.y, vz = ball.z - cam.z;
+  const fl = Math.hypot(fwd.x, fwd.z) || 1;
+  const fx = fwd.x / fl, fz = fwd.z / fl;
+  const along = vx * fx + vz * fz, lat = vx * -fz + vz * fx;
+  if (along <= 0.5) return 9;
+  const h = Math.abs(Math.atan2(lat, along)) / halfH;
+  const v = Math.abs(Math.atan2(vy, along) - Math.atan2(fwd.y, fl)) / halfV;
+  return Math.max(h, v);
+}
+
 export interface CamFrame { pos: THREE.Vector3; look: THREE.Vector3 }
 /** Classic behind-the-golfer view: camera exactly on the target line behind the ball (no lateral offset; the golfer
  *  stands just left of the ball for a righty so he sits left of centre and the ball, line and landing area stay open). dir = aim direction (unit, xz). */

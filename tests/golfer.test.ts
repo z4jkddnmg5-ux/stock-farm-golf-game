@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import * as THREE from "three";
-import { CLIP_FOR, CLUB_CATS, DEFAULT_META, Golfer, SwingTimeline, TEMPO, clubCategory, clubSweetSpot, facePortrait, layerWeights, parseGolferMeta, thirdPersonCam } from "../src/golfer";
+import { CLIP_FOR, CLUB_CATS, DEFAULT_META, Golfer, SwingTimeline, TEMPO, clubCategory, clubSweetSpot, facePortrait, layerWeights, parseGolferMeta, thirdPersonCam, straightOnDir, frameUse, VIEW_YAW_MAX } from "../src/golfer";
 import { ROSTER, availableGolfers, golferById, loadGolferChoice, saveGolferChoice } from "../src/golfers";
 
 const GLB = resolve(__dirname, "../public/models/tanner.glb");
@@ -252,3 +252,39 @@ describe("ball position by club (stance shifted, swing untouched)", () => {
     expect(x("driver") - x("wedge")).toBeGreaterThan(0.12);
   });
 });
+
+describe("straight-on shot camera", () => {
+  const deg = (r: number) => (r * 180) / Math.PI;
+  it("clamps the view yaw to +-8 degrees of the target line, however far off line the ball is", () => {
+    expect(deg(VIEW_YAW_MAX)).toBeCloseTo(8, 6);
+    for (const lineYaw of [0, 0.7, -2.1, 3.0]) {
+      const line = { x: Math.sin(lineYaw), z: -Math.cos(lineYaw) };
+      const rx = -line.z, rz = line.x;
+      for (const lat of [-80, -30, -12, -4, -1, 0, 1, 4, 12, 30, 80]) {
+        const cam = { x: 0, y: 10, z: 0 };
+        const ball = { x: line.x * 40 + rx * lat, y: 20, z: line.z * 40 + rz * lat };
+        const f = straightOnDir(cam, ball, line);
+        let d = Math.atan2(f.x, -f.z) - lineYaw;
+        while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+        expect(Math.abs(deg(d))).toBeLessThanOrEqual(8);
+        if (lat > 20) expect(d).toBeGreaterThan(0);
+        if (lat < -20) expect(d).toBeLessThan(0);
+        if (lat === 0) expect(Math.abs(d)).toBeLessThan(1e-9);
+      }
+    }
+  });
+  it("eases the yaw in smoothly and pitches to follow the ball", () => {
+    const line = { x: 0, z: -1 }, cam = { x: 0, y: 10, z: 0 };
+    const yaws = [0, 1, 2, 4, 8, 16].map((lat) => Math.atan2(straightOnDir(cam, { x: lat, y: 10, z: -40 }, line).x, -straightOnDir(cam, { x: lat, y: 10, z: -40 }, line).z));
+    for (let i = 1; i < yaws.length; i++) { expect(yaws[i]!).toBeGreaterThanOrEqual(yaws[i - 1]!); expect(yaws[i]! - yaws[i - 1]!).toBeLessThan(THREE_DEG(4)); }
+    const hi = straightOnDir(cam, { x: 0, y: 40, z: -40 }, line), lo = straightOnDir(cam, { x: 0, y: 0, z: -40 }, line);
+    expect(hi.y).toBeGreaterThan(0.2); expect(lo.y).toBeLessThan(-0.1);
+  });
+  it("reports when the ball leaves the frame so the camera can pull back", () => {
+    const cam = new THREE.Vector3(0, 5, 0);
+    const fwd = straightOnDir(cam, { x: 0, y: 5, z: -40 }, { x: 0, z: -1 });
+    expect(frameUse(cam, { x: 0, y: 5, z: -40 }, fwd, 0.7, 0.44)).toBeLessThan(0.1);
+    expect(frameUse(cam, { x: 40, y: 5, z: -40 }, fwd, 0.7, 0.44)).toBeGreaterThan(1);
+  });
+});
+function THREE_DEG(d: number) { return (d * Math.PI) / 180; }
