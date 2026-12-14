@@ -35,6 +35,7 @@ export const FLY = {
   stopShort: 40, // m short of the pin the camera comes to rest (the closing search tries +8, +18, +28)
   endPitchMax: 15, // deg: the closing view never looks down steeper than this
   endPitch: 13, // deg the closing view looks down at the pin: flat, horizon in the upper quarter of the frame
+  endCanopyRange: 50, // m: pines within this of the closing lens count (a big pine 50 m off can fill a quarter of the frame)
   canopyGoal: 0.03, // close-canopy share of the opening / closing frame the path search aims for (the test limit is 10%)
   hold: 0.55, // s held on the green before the hand-off
   fadeOut: 0.4, // s dip to dark
@@ -84,7 +85,7 @@ export interface FlyPath {
   len: number; camEnd: number;
   sample(t: number): FlyPose;
   /** what the start / rest search chose (and the close-canopy share of its opening and closing frames) */
-  report: { back: number; agl0: number; endD: number; endLat: number; endPitch: number; canopyStart: number; canopyEnd: number; /** deg the pin sits below the closing view's axis */ pinBelowAxis: number };
+  report: { back: number; agl0: number; endD: number; endLat: number; endPitch: number; canopyStart: number; canopyEnd: number; /** deg the pin sits below the closing view's axis */ pinBelowAxis: number; /** share of the closing frame showing the low-detail valley beyond the hole */ valleyEnd: number };
 }
 
 /** The fly-in input for a loaded hole: its traced centreline, lidar terrain, real pines and the pin, from the chosen tee. */
@@ -143,7 +144,7 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
   const gAt = (x: number, z: number) => c.ground(x, z);
 
   /** One complete path for a choice of start (m behind the tee, height over the ground), and rest point (m short of the pin, sideways offset, camera pitch). */
-  const make = (back: number, agl0: number, endD: number, endLat: number, endPitch: number): FlyPath => {
+  const make = (back: number, agl0: number, endD: number, endLat: number, endPitch: number, aimMax: number = FLY.endPitchMax): FlyPath => {
     const ln = line.map((p) => ({ ...p }));
     ln.unshift({ x: tee.x - dx * back, z: tee.z - dz * back });
     // dense, smoothed horizontal line (moving average, window shrinking to 0 at both ends so the start and the pin stay put)
@@ -217,7 +218,7 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
     // look targets: on the ground (+1 m), the pin (+1.4 m) at the end. Where the terrain forces the lens higher than the closing pitch wants, the aim point
     // rises above the pin (the green sits in the lower part of the frame) so the view never tips steeper than FLY.endPitchMax: horizon high, crisp mountains
     const yRest = interp(s, ys, camEnd);
-    const pinPitch = Math.atan2(yRest - pinLook, restD), aimPitch = Math.min(pinPitch, (FLY.endPitchMax * Math.PI) / 180);
+    const pinPitch = Math.atan2(yRest - pinLook, restD), aimPitch = Math.min(pinPitch, (aimMax * Math.PI) / 180);
     const lift = Math.max(0, restD * (Math.tan(pinPitch) - Math.tan(aimPitch)));
     const ly = new Float64Array(n);
     for (let i = 0; i < n; i++) ly[i] = gy[i]! + 1 + lift * smooth01(len - 110, len, s[i]!);
@@ -245,7 +246,7 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
       const L = lookS(d);
       return { pos: { x: at(xs, d), y: at(ys, d), z: at(zs, d) }, look: { x: at(xs, L), y: at(ly2, L), z: at(zs, L) } };
     };
-    return { flyDur, total: flyDur + FLY.hold + FLY.fadeOut + FLY.fadeIn, xs, ys, zs, gy, ly: ly2, len, camEnd, sample, report: { back, agl0, endD, endLat, endPitch, canopyStart: 0, canopyEnd: 0, pinBelowAxis: ((pinPitch - aimPitch) * 180) / Math.PI } };
+    return { flyDur, total: flyDur + FLY.hold + FLY.fadeOut + FLY.fadeIn, xs, ys, zs, gy, ly: ly2, len, camEnd, sample, report: { back, agl0, endD, endLat, endPitch, canopyStart: 0, canopyEnd: 0, pinBelowAxis: ((pinPitch - aimPitch) * 180) / Math.PI, valleyEnd: 0 } };
   };
 
   // opening: the farthest / lowest start whose first frame is not filled by close canopy (a tee cut into the woods starts higher, over the crowns)
@@ -264,13 +265,18 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
   // closing: a flat look from a rest point whose frame has no close pines in it and where the green sits near the middle of the frame
   const ends: [number, number][] = [[48, 0], [48, -9], [48, 9], [58, 0], [58, -12], [58, 12], [68, 0], [68, -16], [68, 16], [48, -18], [48, 18], [68, -26], [68, 26]];
   let fin: FlyPath = best!, finC = Infinity;
-  for (const [endD, lat] of ends) {
-    const p = make(r0.back, r0.agl0, endD, lat, FLY.endPitch);
-    const ce = canopyViews(p.sample(p.flyDur), idx);
-    const sc = ce + Math.max(0, p.report.pinBelowAxis - 9) * 0.05; // a green far down the frame is as bad as pines in it
-    if (sc < finC) { finC = sc; fin = p; fin.report.canopyEnd = ce; }
-    if (sc <= FLY.canopyGoal) break;
-  }
+  const tryEnds = (aims: number[]): void => {
+    for (const aim of aims) for (const [endD, lat] of ends) {
+      const p = make(r0.back, r0.agl0, endD, lat, FLY.endPitch, aim);
+      const e = p.sample(p.flyDur), ce = canopyViews(e, idx, FLY.endCanopyRange);
+      const valley = Math.max(...FLY_VIEWS.map((v) => valleyShare(e, c, v.fov, v.aspect)));
+      // pines in the frame, a green far down the frame and the smeared low-detail valley are all bad; the flattest, nearest, straightest rest point that avoids them wins
+      const sc = ce + Math.max(0, p.report.pinBelowAxis - 9) * 0.05 + Math.max(0, valley - 0.06) + (aim - FLY.endPitchMax) * 0.004;
+      if (sc < finC) { finC = sc; fin = p; fin.report.canopyEnd = ce; fin.report.valleyEnd = valley; }
+      if (sc <= FLY.canopyGoal) return;
+    }
+  };
+  tryEnds([FLY.endPitchMax, FLY.endPitchMax + 2.5]);
   fin.report.canopyStart = r0.canopyStart;
   return fin;
 }
@@ -339,8 +345,34 @@ export function canopyFraction(pose: FlyPose, idx: TreeIndex, fovDeg: number, as
   }
   return hit / (cols * rows);
 }
+/**
+ * Share (0..1) of the frame that shows the low-detail valley beyond the traced hole: rays that dip below the horizon and leave the hole's terrain
+ * before they meet the ground. (Sky and mountains above the horizon, and the hole itself, do not count.)
+ */
+export function valleyShare(pose: FlyPose, c: FlyCourseInput, fovDeg: number, aspect: number, cols = 16, rows = 18): number {
+  let fx = pose.look.x - pose.pos.x, fy = pose.look.y - pose.pos.y, fz = pose.look.z - pose.pos.z;
+  const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+  let rx = -fz, rz = fx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
+  const ux = -rz * fy, uy = fx * rz - fz * rx, uz = rx * fy;
+  const tv = Math.tan((fovDeg * Math.PI) / 360), th = tv * aspect, b = c.bounds;
+  let hit = 0;
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const nx = ((i + 0.5) / cols) * 2 - 1, ny = 1 - ((j + 0.5) / rows) * 2;
+    let vx = fx + rx * nx * th + ux * ny * tv, vy = fy + uy * ny * tv, vz = fz + rz * nx * th + uz * ny * tv;
+    const vl = Math.hypot(vx, vy, vz); vx /= vl; vy /= vl; vz /= vl;
+    if (vy >= -0.004) continue; // above the horizon: sky / mountains
+    let outside = true;
+    for (let d = 8; d <= 900; d += d < 120 ? 8 : 24) {
+      const x = pose.pos.x + vx * d, z = pose.pos.z + vz * d, y = pose.pos.y + vy * d;
+      if (!(x > b.minX + 1 && x < b.maxX - 1 && z > b.minZ + 1 && z < b.maxZ - 1)) break;
+      if (y < c.ground(x, z)) { outside = false; break; }
+    }
+    if (outside) hit++;
+  }
+  return hit / (cols * rows);
+}
 /** worst canopy share over the landscape and portrait views */
-export function canopyViews(pose: FlyPose, idx: TreeIndex): number { return Math.max(...FLY_VIEWS.map((v) => canopyFraction(pose, idx, v.fov, v.aspect))); }
+export function canopyViews(pose: FlyPose, idx: TreeIndex, range = 40): number { return Math.max(...FLY_VIEWS.map((v) => canopyFraction(pose, idx, v.fov, v.aspect, range))); }
 /** downward pitch (deg) of a pose */
 export function pitchDeg(pose: FlyPose): number { return (Math.atan2(pose.pos.y - pose.look.y, Math.hypot(pose.look.x - pose.pos.x, pose.look.z - pose.pos.z)) * 180) / Math.PI; }
 
