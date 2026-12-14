@@ -24,7 +24,7 @@ export class PuttDots {
   constructor(scene: THREE.Scene, private surface: () => Surface) {
     const geo = new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2);
     const mk = (color: string, opacity: number, order: number, units: number) => {
-      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2 - units, polygonOffsetUnits: -2 - units });
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2 - units, polygonOffsetUnits: -2 - units });
       const mesh = new THREE.InstancedMesh(geo, mat, MAX);
       mesh.count = 0; mesh.frustumCulled = false; mesh.renderOrder = order;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
