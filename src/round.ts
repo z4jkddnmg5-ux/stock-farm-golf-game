@@ -32,6 +32,10 @@ export class Round {
   /** mulligans left on each nine (3 + 3) */
   readonly mull: [number, number] = [MULLIGANS_PER_NINE, MULLIGANS_PER_NINE];
   mulligansUsed = 0;
+  /** set when the round is one nine only (Start Back 9 from the menu): the card then ends after that nine. null = the full 18. */
+  nineOnly: Nine | null = null;
+  /** id under which this round's result sits in the best-rounds list (kept across a hole re-do, new on every fresh round) */
+  resultId: string | null = null;
   private cards: (HoleStats | null)[];
   private snap: ShotSnapshot | null = null;
 
@@ -41,6 +45,11 @@ export class Round {
     this.cards = new Array<HoleStats | null>(HOLES).fill(null);
   }
 
+  /** mulligans spent on the nine(s) this round covers (a refilled nine counts from zero again) */
+  mulligansInRound(): number {
+    const nines: Nine[] = this.nineOnly === null ? [0, 1] : [this.nineOnly];
+    return nines.reduce<number>((a, n) => a + MULLIGANS_PER_NINE - this.mull[n], 0);
+  }
   /** mulligans left on the nine being played */
   get mulligans(): number { return this.mull[nineOf(this.current)]; }
   get nine(): Nine { return nineOf(this.current); }
@@ -64,22 +73,45 @@ export class Round {
   }
   /** Back to stroke 1 on this hole's tee; every other hole and remaining mulligans are kept. */
   restartHole(): void { this.cards[this.current - 1] = null; this.snap = null; }
+  /** "Start Back 9": a nine-hole round, as long as the other nine has not been played. Anything else stays a normal 18. */
+  beginNine(n: Nine): void {
+    const other = this.cards.slice((1 - n) * FRONT9, (2 - n) * FRONT9);
+    this.nineOnly = other.every((c) => c === null) ? n : null;
+    this.resultId = null;
+  }
+  /** the holes this round covers */
+  scope(): number[] {
+    const n = this.nineOnly;
+    return Array.from({ length: n === null ? HOLES : FRONT9 }, (_, i) => (n === null ? 0 : n * FRONT9) + i + 1);
+  }
   /** Fresh nine: clears that nine's holes, gives it 3/3 mulligans again and returns its first hole (1 or 10). The other nine is kept. */
   restartNine(n: Nine): number {
     for (let i = n * FRONT9; i < (n + 1) * FRONT9; i++) this.cards[i] = null;
     this.mull[n] = MULLIGANS_PER_NINE;
     this.current = n * FRONT9 + 1; this.snap = null;
+    if (this.nineOnly !== null && this.nineOnly !== n) this.nineOnly = null;
+    if (this.nineOnly === n) this.resultId = null;
     return this.current;
   }
   /** Fresh 18 from Hole 1 with 3/3 mulligans on each nine. */
   restartRound(): void {
     this.cards.fill(null); this.current = 1; this.snap = null;
     this.mull[0] = this.mull[1] = MULLIGANS_PER_NINE; this.mulligansUsed = 0;
+    this.nineOnly = null; this.resultId = null;
   }
-  recordHole(stats: HoleStats): void { this.cards[this.current - 1] = clone(stats); this.snap = null; }
+  recordHole(stats: HoleStats): void {
+    this.cards[this.current - 1] = clone(stats); this.snap = null;
+    if (this.nineOnly !== null && nineOf(this.current) !== this.nineOnly) this.nineOnly = null; // a hole from the other nine makes it a full-18 round
+  }
   card(n: number): HoleStats | null { return this.cards[n - 1] ?? null; }
-  nextHole(): number | null { return this.current < HOLES ? this.current + 1 : null; }
+  nextHole(): number | null {
+    const last = this.nineOnly === 0 ? FRONT9 : HOLES;
+    return this.current < last ? this.current + 1 : null;
+  }
+  /** all 18 holes are on the card */
   isComplete(): boolean { return this.cards.every((c) => c !== null); }
+  /** every hole of this round (the 18, or the one nine chosen with Start Back 9) is on the card */
+  isFinished(): boolean { return this.scope().every((h) => this.cards[h - 1] !== null); }
   nineComplete(n: Nine): boolean { return this.cards.slice(n * FRONT9, (n + 1) * FRONT9).every((c) => c !== null); }
 
   rows(): CardRow[] {
