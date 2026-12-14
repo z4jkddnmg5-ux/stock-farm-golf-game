@@ -94,8 +94,8 @@ export function fieldAt(s: FwGrid, arr: Float32Array, x: number, z: number): num
 }
 
 /** Montana high-elevation bentgrass / bluegrass fairway palette (linear albedo): lush olive-emerald, sun-cured straw
- *  undertone, deeper moist hollows. Moderately desaturated on purpose: no "videogame green". */
-export const FW_PALETTE = { lush: [0.082, 0.128, 0.032], straw: [0.112, 0.13, 0.036], deep: [0.058, 0.113, 0.035] } as const;
+ *  undertone, deeper moist hollows. Nudged toward the emerald of the club drone footage / VR flyovers, still short of "videogame green". */
+export const FW_PALETTE = { lush: [0.072, 0.128, 0.036], straw: [0.104, 0.13, 0.038], deep: [0.054, 0.113, 0.037] } as const;
 /** reference fairway luminance (linear albedo) = mean of the real NAIP fairway pixels over all 18 holes x 0.6 */
 export const FW_REF_L = 0.113;
 const v3 = (a: readonly number[]) => "vec3(" + a.map((x) => x.toFixed(4)).join(", ") + ")";
