@@ -62,18 +62,18 @@ async function measure(name) {
     const oR = r.render.bind(r), oS = r.shadowMap.render.bind(r.shadowMap);
     let inShadow = 0, shC = 0, shT = 0;
     r.shadowMap.render = (...a) => { inShadow = 1; const c0 = ri.calls, t0 = ri.triangles; oS(...a); inShadow = 0; shC += ri.calls - c0; shT += ri.triangles - t0; };
-    const per = {}; const oB = r.renderBufferDirect.bind(r); let curPass = "scene";
-    r.renderBufferDirect = (cam, sc, geo, mat, obj, grp) => { const t0 = ri.triangles, c0 = ri.calls; oB(cam, sc, geo, mat, obj, grp); let nm = obj.name || (obj.parent && obj.parent.name) || obj.type; nm = nm.replace(/-\d+$/, ""); const key = (inShadow ? "S:" : curPass + ":") + nm; const a = per[key] || (per[key] = { c: 0, t: 0 }); a.c += ri.calls - c0; a.t += ri.triangles - t0; };
+    const per = {}; const oB = r.renderBufferDirect.bind(r);
+    r.renderBufferDirect = (cam, sc, geo, mat, obj, grp) => { const t0 = ri.triangles, c0 = ri.calls; oB(cam, sc, geo, mat, obj, grp); let nm = obj.name || (obj.parent && obj.parent.name) || obj.type; nm = nm.replace(/-\d+$/, ""); const key = (inShadow ? "S:" : "M:") + nm; const a = per[key] || (per[key] = { c: 0, t: 0 }); a.c += ri.calls - c0; a.t += ri.triangles - t0; };
     r.render = (sc, cam) => { const c0 = ri.calls, t0 = ri.triangles, s0 = shC, st0 = shT; oR(sc, cam); passes.push({ n: (sc === w.scene ? (sc.overrideMaterial ? "scene:" + sc.overrideMaterial.type : "scene") : "fs"), c: ri.calls - c0 - (shC - s0), t: ri.triangles - t0 - (shT - st0) }); };
     w.render();
     r.render = oR; r.shadowMap.render = oS; r.renderBufferDirect = oB;
-    const perTop = Object.entries(per).sort((a, b) => b[1].t - a[1].t).slice(0, 18).map(([k, v]) => k + " " + v.c + "c " + Math.round(v.t / 1000) + "k");
+    const perTop = Object.entries(per).sort((a, b) => b[1].t - a[1].t).slice(0, 16).map(([k, v]) => k + " " + v.c + "c " + Math.round(v.t / 1000) + "k");
     const agg = {}; for (const x of passes) { const a = agg[x.n] || (agg[x.n] = { c: 0, t: 0, k: 0 }); a.c += x.c; a.t += x.t; a.k++; }
     agg.shadow = { c: shC, t: shT, k: 1 };
     // biggest draws in the main scene (visible meshes by triangle count)
     const big = []; w.scene.traverse((o) => { if (!o.isMesh || !o.visible) return; let vis = true; for (let p = o.parent; p; p = p.parent) if (!p.visible) vis = false; if (!vis) return; const gI = o.geometry; const tri = (gI.index ? gI.index.count : (gI.attributes.position ? gI.attributes.position.count : 0)) / 3 * (o.isInstancedMesh ? o.count : 1); big.push([(o.name || o.parent && o.parent.name || o.type) + (o.isInstancedMesh ? "[i" + o.count + "]" : ""), Math.round(tri), o.castShadow ? "cs" : ""]); });
     big.sort((a, b) => b[1] - a[1]);
-    window.__brk = { agg, top: perTop, meshes: big.length };
+    window.__brk = { agg, big: big.slice(0, 12), top: perTop, meshes: big.length };
     times.sort((a, b) => a - b);
     const info = r.info;
     // texture + render target memory estimate
