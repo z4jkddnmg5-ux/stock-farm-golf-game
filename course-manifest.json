@@ -243,8 +243,19 @@
  "sources": [
   "USGS 3DEP lidar DEM",
   "OpenStreetMap course features",
+  "Satellite-traced fairways, rough, bunkers, tees (z19 imagery)",
   "USDA NAIP imagery",
   "USGS 3DEP lidar canopy",
   "MSGA scorecard (SFC-Scorecard-8-28-23) / USGA NCRDB"
- ]
+ ],
+ "practice": {
+  "range": {
+   "data": "holes/practice-range.json",
+   "naip": "tex/practice-range-naip.jpg"
+  },
+  "putting": {
+   "data": "holes/practice-putting.json",
+   "naip": "tex/practice-putting-naip.jpg"
+  }
+ }
 }
