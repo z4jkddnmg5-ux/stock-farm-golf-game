@@ -170,6 +170,7 @@ class Source:
                     ang = dq.angle * self.amp
                     R = (Quaternion(dq.axis, ang).to_matrix() if dq.angle > 1e-6 else Matrix.Identity(3)) @ RA
                 if tilt and n not in LEGS: R = Rt @ R
+                if tilt and n in HEAD_LIFT: R = Matrix.Rotation(-HEAD_LIFT[n] * min(1.0, tilt / 0.2), 3, "X") @ R
             elif par is not None:
                 R = rot3(pose[par.name]) @ rot3(par.matrix_local).inverted() @ rot3(b.matrix_local)
                 if n in CURL: R = R @ CURL[n]
@@ -204,6 +205,9 @@ STANCE = {"driver": 0.14, "wood": 0.12, "iron": 0.10, "wedge": 0.09, "putter": 0
 BALL_X = {"driver": 0.19, "wood": 0.13, "iron": 0.045, "wedge": 0.0, "putter": 0.04}
 LEAN_RANGE = (-9.0, 12.0)
 CUR = {"stance": 0.0}
+# the mocap golfer's head hangs down ("chin to chest"): lift the neck/head back up a little so the face looks at the ball from
+# under the brim instead of hiding behind the cap (radians of extra extension at full address posture; scaled by the hip hinge)
+HEAD_LIFT = {"neck_01": 0.14, "head": 0.34}
 SWEET = {"driver": 0.05, "wood": 0.04, "iron": 0.032, "wedge": 0.03, "putter": 0.045}  # heel (shaft line) -> sweet spot along the toe
 X = Vector((1, 0, 0))
 
