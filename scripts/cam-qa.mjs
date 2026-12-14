@@ -37,7 +37,12 @@ else {
 await G(() => window.__golf.world.ready);
 await page.waitForTimeout(3500);
 // from here on the page loop only runs when we say so
-await G(() => { window.__manual = true; window.__now = performance.now(); });
+await G(() => {
+  window.__manual = true; window.__now = performance.now(); window.__anom = [];
+  const w = window.__golf.world, u = w.update.bind(w), sc = w.setCamera.bind(w);
+  w.update = (dt) => { if (!(dt >= 0 && dt < 0.2)) window.__anom.push("update dt=" + dt); u(dt); const c = w.camera.position; if (!(Math.abs(c.x) < 1e5 && Math.abs(c.y) < 1e4 && Math.abs(c.z) < 1e5)) window.__anom.push("cam pos " + [c.x, c.y, c.z].join(",") + " dt=" + dt + " mode=" + window.__golf.mode); };
+  w.setCamera = (p, l, snap, sp) => { if (![p.x, p.y, p.z, l.x, l.y, l.z].every((v) => Math.abs(v) < 1e5)) window.__anom.push("setCamera bad " + [p.x, p.y, p.z, l.x, l.y, l.z].join(",")); sc(p, l, snap, sp); };
+});
 await page.waitForTimeout(300);
 const render = async () => G(() => { window.__now += 1000 / 30; const q = window.__rafq.splice(0); q.forEach((cb) => cb(window.__now)); });
 const adv = async () => G(() => window.__golf.advance(1 / 30));
@@ -83,6 +88,6 @@ for (let i = 0; i < res.length; i++) {
 }
 const addr = await info();
 const summary = { sc, frames: res.length, events: ev, addressLat: +lat(o).toFixed(3), addressBack: +(-along(o)).toFixed(2), addressUp: +(o.cy - o.by).toFixed(2), maxCamLat: +maxLat.toFixed(3), maxViewErrDeg: +maxViewErr.toFixed(2), maxCamStep: +maxStep.toFixed(2), maxTurnDeg: +maxTurn.toFixed(2), errors: errs.length, restMode: addr.mode };
-console.log(JSON.stringify(summary));
+console.log(JSON.stringify(summary)); console.log("anomalies", JSON.stringify((await G(() => window.__anom)).slice(0, 8)), "near", await G(() => window.__golf.world.camera.near));
 fs.writeFileSync(out + "cam-" + sc + ".json", JSON.stringify({ summary, frames: res.filter((_, i) => i % 3 === 0).map((r) => ({ t: +(r.shotT ?? 0).toFixed(2), lat: +r.lat.toFixed(2), back: +(-r.along).toFixed(1), up: +(r.cy - o.by).toFixed(1), viewErr: +r.viewErr.toFixed(1), by: +r.by.toFixed(1), mode: r.mode })) }));
 await browser.close();
