@@ -308,48 +308,43 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
       // (gliding along with the camera rather than flashing past head-on)
       beat = { clock0: c.beat.clockNear(want) - tC, tC, dur: 3.4 }; // refined below, once the lens (lift + look) is known
     }
+    const chaseH = Math.sqrt(Math.max(1, FLY.beatNear * FLY.beatNear - FLY.beatAbove * FLY.beatAbove));
+    const chaseAt = (cam: { x: number; z: number }, e: { x: number; y: number; z: number }) => {
+      const dx = cam.x - e.x, dz = cam.z - e.z, dl = Math.hypot(dx, dz) || 1, x = e.x + (dx / dl) * chaseH, z = e.z + (dz / dl) * chaseH;
+      return { x, y: Math.max(e.y + FLY.beatAbove, gAt(x, z) + FLY.minAgl), z };
+    };
     const sample = (t: number): FlyPose => {
       const p = base(t);
       if (!beat || !c.beat) return p;
       const w = smooth01(beat.tC - beat.dur / 2 - 0.9, beat.tC - beat.dur / 2 + 0.5, t) * (1 - smooth01(beat.tC + beat.dur / 2 - 0.5, beat.tC + beat.dur / 2 + 0.9, t)) * (1 - smooth01(flyDur - 1.5, flyDur - 0.45, t)); // back on the pin before the camera comes to rest
       if (w <= 0) return p;
       const e = c.beat.track(beat.clock0 + t);
-      // rise above the pair for the pass (they soar well over the fly-in line): the lens looks down on their backs and spread wings with the course,
-      // the pond and the Bitterroots behind instead of up into empty sky; eases back down with the same weight
-      const lift = Math.min(1, w * 1.8) * Math.max(0, e.y + FLY.beatAbove - p.pos.y);
-      const pos = { x: p.pos.x, y: p.pos.y + lift, z: p.pos.z };
-      // the look (from the lifted lens) blends onto the birds, aimed a touch below them so the pond and the tree sit under them in the frame;
-      // never swing round past side-on: the look keeps a forward share toward the pin
-      const tpx = pin.x - pos.x, tpz = pin.z - pos.z, tpl = Math.hypot(tpx, tpz) || 1;
-      const by = p.look.y + lift; // the base look raised with the lens keeps the base pitch
-      let ww = w, look = p.look;
-      for (let k = 0; k < 8; k++) {
-        const lx = p.look.x + (e.x - p.look.x) * ww, ly = by + (e.y - 0.6 - by) * ww, lz = p.look.z + (e.z - p.look.z) * ww;
-        const fx = lx - pos.x, fz = lz - pos.z, fl = Math.hypot(fx, fz) || 1;
-        look = { x: lx, y: ly, z: lz };
-        if ((fx * tpx + fz * tpz) / (fl * tpl) > 0.05) break; // at most just short of side-on
-        ww *= 0.7;
-      }
+      // the lens leaves the fly-in line and slides in alongside the pair: ~FLY.beatNear m off them, on the course side (the side the fly-in comes from),
+      // a few metres above so it looks down on their backs and spread wings with the pond, their cottonwood and the Bitterroots behind; then eases back
+      const q = chaseAt(p.pos, e);
+      const pos = { x: p.pos.x + (q.x - p.pos.x) * w, y: p.pos.y + (q.y - p.pos.y) * w, z: p.pos.z + (q.z - p.pos.z) * w };
+      const look = { x: p.look.x + (e.x - p.look.x) * w, y: p.look.y + (e.y - 0.8 - p.look.y) * w, z: p.look.z + (e.z - p.look.z) * w };
       const lh = Math.hypot(look.x - pos.x, look.z - pos.z);
       return { pos, look: { x: look.x, y: Math.max(look.y, pos.y - lh * Math.tan((FLY.beatMaxDown * Math.PI) / 180)), z: look.z } }; // never steeper than ~22 deg down
     };
-    // of the nearby moments of their lap, the one that keeps the pair ~12-24 m off the actual (lifted, blended) lens and near the middle of its frame
-    // through the beat, peaking at the slowest moment of the pass (gliding along with the camera rather than flashing past or away)
+    // of the nearby moments of their lap, the one where the slide-in is smallest (the pair glides close by the fly-in line) and their cottonwood
+    // sits behind them in the frame (background, never foreground)
     if (beat && c.beat) {
-      const b = beat, c0 = b.clock0, ca = Math.cos((22 * Math.PI) / 180);
+      const b = beat, c0 = b.clock0, bt = c.beat.tree;
       let best = c0, bs = -Infinity;
-      for (let dc = -20; dc <= 20; dc += 0.25) {
-        b.clock0 = c0 + dc;
+      for (let dc = -30; dc <= 30; dc += 0.25) {
         let sc = 0;
-        for (let t = b.tC - 1.2; t <= b.tC + 1.2 + 1e-9; t += 0.1) {
-          const f = sample(t), e = c.beat.track(b.clock0 + t);
-          const fx = f.look.x - f.pos.x, fy = f.look.y - f.pos.y, fz = f.look.z - f.pos.z, ex = e.x - f.pos.x, ey = e.y - f.pos.y, ez = e.z - f.pos.z, d = Math.hypot(ex, ey, ez);
-          const cos = (fx * ex + fy * ey + fz * ez) / ((Math.hypot(fx, fy, fz) || 1) * (d || 1));
-          const g = Math.exp(-(((t - b.tC) / 0.9) ** 2));
-          if (cos > ca && d > 12) sc += 1 + g * Math.max(0, 1 - Math.abs(d - FLY.beatNear) / 12);
-          if (d < 11) sc -= 4; // never brush past the lens
+        for (let t = b.tC - 1.7; t <= b.tC + 1.7 + 1e-9; t += 0.2) {
+          const p = base(t).pos, e = c.beat.track(c0 + dc + t), q = chaseAt(p, e);
+          sc -= Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) / 10; // swing size
+          const ex = e.x - q.x, ez = e.z - q.z, tx = bt.x - q.x, tz = bt.z - q.z;
+          const cosT = (ex * tx + ez * tz) / ((Math.hypot(ex, ez) || 1) * (Math.hypot(tx, tz) || 1));
+          if (Math.hypot(tx, tz) > chaseH + 15) sc += 0.6 * Math.max(0, cosT); // the tree beyond the birds, in the background
+          else sc -= 2; // the lens would be in (or right by) the crown
+          const px = pin.x - q.x, pz = pin.z - q.z;
+          if ((ex * px + ez * pz) / ((Math.hypot(ex, ez) || 1) * (Math.hypot(px, pz) || 1)) < 0.15) sc -= 5; // keep looking down the hole, never back
         }
-        if (sc > bs + 1e-9) { bs = sc; best = b.clock0; }
+        if (sc > bs + 1e-9) { bs = sc; best = c0 + dc; }
       }
       b.clock0 = best;
     }
