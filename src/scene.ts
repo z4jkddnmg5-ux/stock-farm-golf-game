@@ -161,7 +161,7 @@ export class World {
     // razor-sharp grounded sun shadows: PCF (vogel-disk soft edge) on a tight frustum around the golfer + ball
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.toneMappingExposure = 1.3; // bright, clear late-morning exposure (VR flyovers / drone footage)
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.05, 80000);
     this.scene.fog = new THREE.FogExp2(FOG, 0.000075);
     this.scene.background = SKY_HORIZON.clone();
@@ -559,7 +559,7 @@ export class World {
           "float fGraz = 1.0 - abs(fVd.y);",
           "fwC = fwSheen(fwC, fStripe, fLean, fVd, fT, uSunXZ);",
           // bolder read of the mowing pattern down the hole (the VR flyover / broadcast look): extra lean contrast past ~60 m
-          "fwC *= 1.0 + fLean * 0.07 * smoothstep(50.0, 240.0, length(vGW - cameraPosition));",
+          "fwC *= 1.0 + fLean * 0.1 * smoothstep(40.0, 200.0, length(vGW - cameraPosition));",
           // blade-scale grain combed along the cut (0.02-0.3 m), faded by pixel footprint so it never moires
           "vec2 fQ = vec2(dot(vGW.xz, fT), dot(vGW.xz, vec2(-fT.y, fT.x)));",
           "float fMicro = texture2D(uGrain, vec2(fQ.x * 1.3, fQ.y * 5.5)).r * 0.55 + texture2D(uGrain, vGW.xz * 2.4 + 0.3).r * 0.45;",
@@ -647,7 +647,7 @@ export class World {
           "float rkF = (1.0 - smoothstep(0.4, 1.2, fwidth(rkPh))) * inner;",
           "float rk = sin(rkPh);",
           "float moist = inner * (1.0 - smoothstep(0.5, 0.92, sand));",
-          "vec3 dry = vec3(0.6, 0.56, 0.47) * (0.92 + speck * 0.16);", // bright off-white quartz, as the club drone footage shows,
+          "vec3 dry = vec3(0.54, 0.505, 0.43) * (0.92 + speck * 0.16);", // bright off-white quartz, as the club drone footage shows,
           "vec3 sandAlb = mix(dry, dry * vec3(0.78, 0.75, 0.7), moist);",
           "col = mix(col, sandAlb * (1.0 - rkF * (rk * 0.5 + 0.5) * 0.045), inner * 0.94);",
           "col *= 1.0 + inner * edge * face * 0.35;",
@@ -683,8 +683,10 @@ export class World {
           "float soilN = texture2D(uGrain, vGW.xz * 0.043).r * 0.6 + texture2D(uGrain, vGW.xz * 0.17 + 0.3).r * 0.4;",
           "float soilP = smoothstep(0.48, 0.68, soilN);",
           // (lighter than before: the club drone footage shows cured straw grass between the sage, not dark bare soil)
-          "col = mix(col, col * vec3(0.8, 0.76, 0.7), wild * soilP * 0.45);",
-          "col = mix(col, col * vec3(1.08, 1.04, 0.84), wild * (1.0 - soilP) * 0.4);",
+          "col = mix(col, col * vec3(0.86, 0.8, 0.72), wild * soilP * 0.35);",
+          // golden cured fescue / straw ground between the plants (drone footage), keeping a little of the photo's variation
+          "float strawV = 0.82 + texture2D(uGrain, vGW.xz * 0.6 + 0.13).r * 0.36;",
+          "col = mix(col, vec3(0.3, 0.235, 0.11) * strawV * mix(1.0, 0.8, soilP), wild * (1.0 - sand) * 0.62);",
           // real cart paths: smoother, slightly brighter surface with a soft worn edge
           TERRAIN_PBR_ALBEDO,
           "diffuseColor.rgb = col;",

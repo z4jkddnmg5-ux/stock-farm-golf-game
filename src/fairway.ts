@@ -95,9 +95,9 @@ export function fieldAt(s: FwGrid, arr: Float32Array, x: number, z: number): num
 
 /** Montana high-elevation bentgrass / bluegrass fairway palette (linear albedo): lush olive-emerald, sun-cured straw
  *  undertone, deeper moist hollows. Nudged toward the emerald of the club drone footage / VR flyovers, still short of "videogame green". */
-export const FW_PALETTE = { lush: [0.072, 0.128, 0.036], straw: [0.104, 0.13, 0.038], deep: [0.054, 0.113, 0.037] } as const;
+export const FW_PALETTE = { lush: [0.062, 0.15, 0.04], straw: [0.094, 0.15, 0.042], deep: [0.046, 0.128, 0.04] } as const;
 /** reference fairway luminance (linear albedo) = mean of the real NAIP fairway pixels over all 18 holes x 0.6 */
-export const FW_REF_L = 0.113;
+export const FW_REF_L = 0.13; // +15 % over the NAIP mean: the lighter, sunlit emerald of the drone footage
 const v3 = (a: readonly number[]) => "vec3(" + a.map((x) => x.toFixed(4)).join(", ") + ")";
 
 /** Shared GLSL (vertex + fragment safe: explicit LODs only). */
@@ -121,7 +121,7 @@ export const FAIRWAY_GLSL = [
   "float fwLean(float stripe, vec3 vd, vec2 T) { return stripe * dot(normalize(vd.xz + vec2(1e-5, 0.0)), T); }",
   "vec3 fwSheen(vec3 c, float stripe, float lean, vec3 vd, vec2 T, vec2 sunXZ) {",
   " float graz = 1.0 - abs(vd.y);",
-  " c *= 1.0 + lean * (0.045 + 0.15 * graz * graz) + stripe * dot(sunXZ, T) * 0.02;",
+  " c *= 1.0 + lean * (0.075 + 0.2 * graz * graz) + stripe * dot(sunXZ, T) * 0.03;",
   " c *= mix(vec3(1.0), vec3(1.035, 1.02, 0.93), clamp(lean, 0.0, 1.0) * 0.7);",
   " c *= mix(vec3(1.0), vec3(0.965, 1.0, 1.05), clamp(-lean, 0.0, 1.0) * 0.7);",
   " return c;",
