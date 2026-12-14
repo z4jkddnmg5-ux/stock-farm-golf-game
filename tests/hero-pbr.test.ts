@@ -132,6 +132,6 @@ describe("Hole 1 tee complex (aerial-matched)", () => {
     expect(fw).toBe(0);
     expect(at(0, 0)).toBe(3); // gold tee pad
     expect(at(-10, 150)).toBe(2); // the real fairway is still fairway
-    expect(d.sources.join(" ")).toContain("Hole 1 tee complex");
+    expect(d.sources.join(" ")).toContain("Satellite-traced fairways, rough, bunkers, tees");
   });
 });

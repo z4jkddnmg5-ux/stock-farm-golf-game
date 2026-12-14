@@ -244,9 +244,10 @@ describe("fairway 3D blade carpet + first cut", () => {
         cut += planPatch(inp, u + 12, -v, 8, 24000).counts[6]! + planPatch(inp, u - 12, -v, 8, 24000).counts[6]!;
       }
       expect(cut).toBeGreaterThan(0);
-      // blades shorten toward the rim (no cutoff ring)
+      // fairway carpet blades shorten toward the rim (no cutoff ring). Rough at the patch edge is taller on purpose.
       let rimSum = 0, rimN = 0, midSum = 0, midN = 0;
       for (let i = 0; i < p.n; i++) {
+        if (p.kind[i] !== 1) continue;
         const d = Math.hypot(p.pos[i * 3]! - pt!.x, p.pos[i * 3 + 2]! - pt!.z);
         if (d > 7) { rimSum += p.par[i * 4]!; rimN++; } else if (d < 3) { midSum += p.par[i * 4]!; midN++; }
       }

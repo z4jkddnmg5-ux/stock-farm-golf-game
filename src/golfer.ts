@@ -185,6 +185,18 @@ export function thirdPersonCam(ball: { x: number; y: number; z: number }, dir: {
   return { pos: new THREE.Vector3(cx, cy, cz), look: new THREE.Vector3(lx, ly, lz) };
 }
 
+/** Close-up from in front of the face, under the cap brim. `front` is the unit direction the body
+ *  faces (model +Z, toward the ball). A camera on the crown, or aimed past the head, shows the back of the cap. */
+export function facePortrait(head: THREE.Vector3, front: THREE.Vector3): CamFrame {
+  const f = front.clone();
+  if (f.lengthSq() < 1e-8) f.set(0, 0, 1);
+  f.normalize();
+  const up = new THREE.Vector3(0, 1, 0);
+  const pos = head.clone().addScaledVector(f, 0.62).addScaledVector(up, -0.75);
+  const look = head.clone().addScaledVector(up, -0.1).addScaledVector(f, 0.02);
+  return { pos, look };
+}
+
 // ---------------- clubs (built in the club frame: origin = lead-hand grip, +y up the shaft, +x at the target) ----------------
 export function clubSweetSpot(m: ClubMeta, cat: ClubCat): THREE.Vector3 {
   const a = THREE.MathUtils.degToRad(m.lie);
@@ -428,6 +440,16 @@ export class Golfer extends THREE.Group {
     const t = typeof at === "number" ? at : at === "address" ? 0 : at === "takeaway" ? (e.take + e.top) * 0.5 : at === "top" ? e.top : at === "impact" ? e.imp : e.fin;
     this.anim.freeze(t);
     this.pose();
+  }
+  /** World camera that frames this golfer's face from the front (address or any posed frame). */
+  faceCamera(): CamFrame {
+    this.updateMatrixWorld(true);
+    const head = this.getObjectByName("head");
+    const origin = new THREE.Vector3();
+    if (head) head.getWorldPosition(origin);
+    else origin.set(0, 1.45, 0.35).applyMatrix4(this.matrixWorld);
+    const front = new THREE.Vector3(0, 0, 1).transformDirection(this.matrixWorld);
+    return facePortrait(origin, front);
   }
   /** World position of the club's sweet spot. */
   clubHeadWorld(): THREE.Vector3 {
