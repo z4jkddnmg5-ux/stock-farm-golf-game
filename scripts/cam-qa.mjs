@@ -49,7 +49,7 @@ const adv = async () => G(() => window.__golf.advance(1 / 30));
 const info = () => G(() => {
   const g = window.__golf, w = g.world, c = w.camera, b = w.ball.position;
   const f = c.getWorldDirection(new c.position.constructor());
-  return { cx: c.position.x, cy: c.position.y, cz: c.position.z, fx: f.x, fy: f.y, fz: f.z, bx: b.x, by: b.y, bz: b.z, mode: g.mode, phase: g.swingPhase, shotT: g.shotT, yaw: g.yaw, club: g.clubId };
+  return { cx: c.position.x, cy: c.position.y, cz: c.position.z, fx: f.x, fy: f.y, fz: f.z, bx: b.x, by: b.y, bz: b.z, mode: g.mode, phase: g.swingPhase, px: g.course.pin.x, pz: g.course.pin.z, shotT: g.shotT, yaw: g.yaw, club: g.clubId };
 });
 const rec = []; let o = null;
 const snap = async (name) => { await render(); await page.screenshot({ path: out + "cam-" + sc + "-" + name + ".png" }); console.log("  shot", name); };
@@ -87,7 +87,11 @@ for (let i = 0; i < res.length; i++) {
   if (i) { const a = res[i - 1], b = res[i]; maxStep = Math.max(maxStep, Math.hypot(b.cx - a.cx, b.cy - a.cy, b.cz - a.cz)); maxTurn = Math.max(maxTurn, Math.acos(Math.min(1, a.fx * b.fx + a.fy * b.fy + a.fz * b.fz)) * 180 / Math.PI); }
 }
 const addr = await info();
-const summary = { sc, frames: res.length, events: ev, addressLat: +lat(o).toFixed(3), addressBack: +(-along(o)).toFixed(2), addressUp: +(o.cy - o.by).toFixed(2), maxCamLat: +maxLat.toFixed(3), maxViewErrDeg: +maxViewErr.toFixed(2), maxCamStep: +maxStep.toFixed(2), maxTurnDeg: +maxTurn.toFixed(2), errors: errs.length, restMode: addr.mode };
+const inFlight = res.filter((s) => s.mode === "flight");
+const maxFlightYaw = Math.max(0, ...inFlight.map((s) => Math.abs(s.viewErr)));
+const last = res[res.length - 1];
+const pinYaw = (() => { const want = Math.atan2(last.px - last.bx, -(last.pz - last.bz)), got = Math.atan2(last.fx, -last.fz); let e = got - want; while (e > Math.PI) e -= 2 * Math.PI; while (e < -Math.PI) e += 2 * Math.PI; return e * 180 / Math.PI; })();
+const summary = { maxFlightYawDeg: +maxFlightYaw.toFixed(2), restViewVsPinDeg: +pinYaw.toFixed(2), sc, frames: res.length, events: ev, addressLat: +lat(o).toFixed(3), addressBack: +(-along(o)).toFixed(2), addressUp: +(o.cy - o.by).toFixed(2), maxCamLat: +maxLat.toFixed(3), maxViewErrDeg: +maxViewErr.toFixed(2), maxCamStep: +maxStep.toFixed(2), maxTurnDeg: +maxTurn.toFixed(2), errors: errs.length, restMode: addr.mode };
 console.log(JSON.stringify(summary)); console.log("anomalies", JSON.stringify((await G(() => window.__anom)).slice(0, 8)), "near", await G(() => window.__golf.world.camera.near));
 fs.writeFileSync(out + "cam-" + sc + ".json", JSON.stringify({ summary, frames: res.filter((_, i) => i % 3 === 0).map((r) => ({ t: +(r.shotT ?? 0).toFixed(2), lat: +r.lat.toFixed(2), back: +(-r.along).toFixed(1), up: +(r.cy - o.by).toFixed(1), viewErr: +r.viewErr.toFixed(1), by: +r.by.toFixed(1), mode: r.mode })) }));
 await browser.close();
