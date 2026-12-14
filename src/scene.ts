@@ -998,6 +998,7 @@ export class World {
     const c = this.course;
     const atlas = this.tex("tex/pines.webp", true, true);
     atlas.generateMipmaps = true;
+    atlas.anisotropy = this.quality.anisotropy;
     // three vertical cards at 60 degrees; normals bowed outward so each crown has a lit and a shaded side
     const card = (variant: number) => {
       const parts: THREE.BufferGeometry[] = [];
@@ -1030,7 +1031,17 @@ export class World {
           "transformed.z += cos(uTime * 0.85 + ph) * 0.009 * tH * tH;",
         ].join("\n"));
       sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vTreeY;")
-        .replace("#include <map_fragment>", "#include <map_fragment>\ndiffuseColor.rgb *= mix(vec3(0.5, 0.56, 0.52), vec3(1.1, 1.06, 0.92), smoothstep(0.04, 0.85, vTreeY));");
+        .replace("#include <map_fragment>", [
+          "#include <map_fragment>",
+          // far crowns (150-400 m): the atlas mips average needles with the transparent gaps, so alpha-tested cards thin out and
+          // go fuzzy; scale alpha back up with the mip level so distant pines keep a full, crisp silhouette (Golus-style)
+          "#ifdef USE_MAP",
+          "vec2 tdx = dFdx(vMapUv * vec2(1152.0, 768.0)), tdy = dFdy(vMapUv * vec2(1152.0, 768.0));",
+          "float tMip = max(0.0, 0.5 * log2(max(dot(tdx, tdx), dot(tdy, tdy))));",
+          "diffuseColor.a *= 1.0 + tMip * 0.25;",
+          "#endif",
+          "diffuseColor.rgb *= mix(vec3(0.5, 0.56, 0.52), vec3(1.1, 1.06, 0.92), smoothstep(0.04, 0.85, vTreeY));",
+        ].join("\n"));
     };
     // keep the address camera (9.5 m behind each tee, looking at the pin) clear of foliage cards; physics still uses every tree
     const cams = c.data.tees.map((t) => { const l = Math.hypot(c.pin.x - t.u, c.pin.z + t.v) || 1; const dx = (c.pin.x - t.u) / l, dz = (c.pin.z + t.v) / l; return { x: t.u - dx * 5, z: -t.v - dz * 5, dx, dz }; });
