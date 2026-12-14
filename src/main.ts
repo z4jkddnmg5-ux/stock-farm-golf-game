@@ -816,7 +816,7 @@ function updatePuttHud(d: number): void {
     $("meter-r").textContent = puttScaleFt + " ft";
     $("meter-c").textContent = mode === "swing" && meter.phase === 1 ? "Flat pace " + Math.round(flatRollFt(powerAtMeter(meter.value, puttScaleFt))) + " ft" : "Flat pace " + planned + " ft";
     $("tick-ft").textContent = planned + " ft";
-    const plays = Math.round(flatRollFt(recommended) - 0.8);
+    const plays = Math.round(flatRollFt(recommended)); // same number as the meter's "Flat pace"
     $("club-dist").textContent = fmtDist(d, true) + (Math.abs(plays - Math.round(d / 0.3048)) >= 1 ? " · flat pace " + Math.max(1, plays) + " ft" : "");
   } else {
     $("meter-l").textContent = "Snap"; $("meter-l").style.marginLeft = ""; $("meter-c").textContent = "Power"; $("meter-r").textContent = "100%"; $("tick-ft").textContent = "";
