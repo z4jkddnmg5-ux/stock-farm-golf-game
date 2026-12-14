@@ -912,6 +912,24 @@ export class World {
       return c.midAt(x, z) - 0.25;
     });
     mesh.receiveShadow = true;
+    // the mid ring photo is ~2 m/px: past ~50 m it stretches into smeared streaks, so break it up with fine world-space noise (a speckled, scrubby
+    // read like the mountain ring's micro detail), fading in with distance so the near ground is untouched
+    const mat = mesh.material as THREE.MeshLambertMaterial;
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vMidW;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvMidW = (modelMatrix * vec4(position, 1.0)).xz;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", [
+        "#include <common>", "varying vec2 vMidW;",
+        "float mdH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }",
+        "float mdN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(mdH(i), mdH(i + vec2(1.0, 0.0)), f.x), mix(mdH(i + vec2(0.0, 1.0)), mdH(i + vec2(1.0, 1.0)), f.x), f.y); }",
+      ].join("\n")).replace("#include <map_fragment>", [
+        "#include <map_fragment>",
+        "{ float md = length(vViewPosition);",
+        "  float dt = mdN(vMidW * 0.35) * 0.3 + mdN(vMidW * 1.1) * 0.4 + mdN(vMidW * 3.2) * 0.3;",
+        "  float lo = mdN(vMidW * 0.12);",
+        "  diffuseColor.rgb *= mix(1.0, 0.5 + dt * 1.0 + (lo - 0.5) * 0.3, smoothstep(45.0, 140.0, md) * (1.0 - smoothstep(900.0, 2200.0, md))); }",
+      ].join("\n"));
+    };
     this.hole.add(mesh);
   }
 
