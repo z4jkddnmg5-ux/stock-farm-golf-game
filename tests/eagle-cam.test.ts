@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { Course, SharedTerrain, type HoleData, type SharedData } from "../src/course";
 import { EaglePair, eagleSite } from "../src/eagles";
-import { ECAM, EagleCamLog, EagleCamRun, crownMid, eagleCamPose, project, pickEagleCamClock, treeInView, type CamPose } from "../src/eagle-cam";
+import { ECAM, EagleCamLog, EagleCamRun, crownMid, eagleCamPose, overTree, project, pickEagleCamClock, treeBox, treeInView, underCaption, type CamPose } from "../src/eagle-cam";
 
 const load = <T>(p: string) => JSON.parse(readFileSync(new URL("../public/" + p, import.meta.url), "utf8")) as T;
 const manifest = load<{ holes: { data: string }[]; shared: string }>("course-manifest.json");
@@ -88,12 +88,14 @@ describe("eagle cam pose on the real hole 8 flight", () => {
       expect(nb).not.toBeNull(); expect(Math.abs(nb.x)).toBeLessThan(0.8); expect(Math.abs(nb.y)).toBeLessThan(0.8);
       const frac = SPAN / (2 * nb.d * tv * asp);
       if (portrait) { expect(frac).toBeGreaterThan(0.35); expect(frac).toBeLessThan(0.75); } else { expect(frac).toBeGreaterThan(0.18); expect(frac).toBeLessThan(0.36); }
+      expect(overTree(nb, treeBox(p, site.tree, fov, asp), asp)).toBe(false); // the near bird never in front of its tree
+      expect(underCaption(nb, portrait)).toBe(false); // ...nor under the caption card
       const la = project(p, sA.pos, fov, asp); if (la && Math.abs(la.x) < 0.9 && Math.abs(la.y) < 0.9) leadIn++;
       // both wings in planform: the lens well off the near bird's wing plane (its glide pitch included)
       const el = Math.atan2(p.pos.y - sB.pos.y, Math.hypot(p.pos.x - sB.pos.x, p.pos.z - sB.pos.z)) + sB.pitch;
       expect(Math.abs(el) * 180 / Math.PI).toBeGreaterThan(20); // (from above or below; either way well off the wing plane)
       // the horizon (the Bitterroots) in the top of the frame
-      const fh = Math.hypot(p.look.x - p.pos.x, p.look.z - p.pos.z); expect(Math.atan2(p.look.y - p.pos.y, fh) * 180 / Math.PI).toBeGreaterThan(-ECAM.maxDown - 1e-6);
+      const fh = Math.hypot(p.look.x - p.pos.x, p.look.z - p.pos.z); expect(Math.atan2(p.look.y - p.pos.y, fh) * 180 / Math.PI).toBeGreaterThan(-(portrait ? ECAM.maxDownP : ECAM.maxDown) - 1e-6);
       const dx = H.x - sA.pos.x, dz = H.z - sA.pos.z; if ((Math.cos(sA.yaw) * dx + Math.sin(sA.yaw) * dz) / (Math.hypot(dx, dz) || 1) > 0.6) home++;
       if (sA.mode === "land") gliding++;
       const mx = (p.pos.x + H.x) / 2, mz = (p.pos.z + H.z) / 2; if (gr(mx, mz) < water + 0.5) pond++;

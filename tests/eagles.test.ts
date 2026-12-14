@@ -19,7 +19,7 @@ describe("hole 8 eagles", () => {
     expect(markDeciduous(c8)).toEqual(d); // idempotent: the cottonwood is not scaled twice
     expect(c8.trees.filter(isDeciduous).length).toBe(8);
     const big = d.find((t) => t.big)!;
-    expect(big.h).toBeGreaterThan(14); expect(big.h).toBeLessThan(20);
+    expect(big.h).toBeGreaterThan(14); expect(big.h).toBeLessThan(22); // the dominant tree: a mature cottonwood, clearly taller than the ~12-16 m pines beside it
   });
   const site = eagleSite(c8)!;
   const pair = new EaglePair(site);

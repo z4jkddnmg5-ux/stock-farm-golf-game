@@ -17,7 +17,7 @@ const CLUMP: { u: number; v: number; role: "cotton" | "merge" | "small" }[] = [
   { u: -8.5, v: 326.2, role: "merge" }, { u: -10.6, v: 331.5, role: "merge" }, { u: -13.9, v: 326.3, role: "merge" },
   { u: -12.3, v: 322.4, role: "small" }, { u: -6.9, v: 322.3, role: "small" }, { u: -5.9, v: 319.6, role: "small" }, { u: -8.6, v: 320.8, role: "merge" },
 ];
-export const COTTON_SCALE = 1.25;
+export const COTTON_SCALE = 1.5;
 
 export interface DecidTree { x: number; z: number; y0: number; h: number; r: number; big: boolean; seed: number }
 /** decid: 0 = the cottonwood, 1 = merged into it (not drawn), 2 = small golden tree */
