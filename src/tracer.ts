@@ -49,10 +49,10 @@ const FRAG = [
   "varying float vSide; varying float vAlpha; varying float vHeat;",
   "void main(){",
   "  float s = abs(vSide);",
-  "  float core = 1.0 - smoothstep(0.2, 0.34, s);",                    // crisp warm-white centre
-  "  float glow = exp(-6.5 * s * s);",                                // soft brass halo
-  "  float a = clamp(core + 0.34 * glow, 0.0, 1.0) * vAlpha;",
-  "  vec3 gold = vec3(1.0, 0.70, 0.30);",
+  "  float core = 1.0 - smoothstep(0.2, 0.33, s);",                    // crisp warm-white centre
+  "  float glow = exp(-4.5 * s * s) * (1.0 - smoothstep(0.7, 1.0, s));",                                // soft brass halo
+  "  float a = clamp(core + 0.5 * glow, 0.0, 1.0) * vAlpha;",
+  "  vec3 gold = vec3(1.0, 0.66, 0.24);",
   "  vec3 warm = vec3(1.0, 0.95, 0.80);",
   "  vec3 col = mix(gold, warm, clamp(core * (0.55 + 0.45 * vHeat), 0.0, 1.0));",
   "  gl_FragColor = vec4(col * 1.18, a);",
@@ -74,7 +74,7 @@ export class ShotTracer {
   private dirty = true;
   private fade = 110;
   private readonly uni = {
-    uAspect: { value: 1 }, uHalfW: { value: 0.015 }, uHead: { value: 0 }, uFade: { value: 110 }, uNear: { value: 0.3 },
+    uAspect: { value: 1 }, uHalfW: { value: 0.019 }, uHead: { value: 0 }, uFade: { value: 110 }, uNear: { value: 0.3 },
   };
   peakY = -Infinity; peakX = 0; peakZ = 0; startY = 0;
 
@@ -176,9 +176,9 @@ export class ShotTracer {
     this.fade += (target - this.fade) * Math.min(1, dt * 2.2);
     const u = this.uni;
     u.uAspect.value = camera.aspect; u.uHead.value = total; u.uFade.value = this.fade; u.uNear.value = camera.near;
-    // half-width of the whole ribbon (halo included) in clip units = 1.5% of the viewport height: ~7 px each side at 900 px tall, tapering along
+    // half-width of the whole ribbon (halo included) in clip units = 1.9% of the viewport height: ~8.5 px each side at 900 px tall, tapering along
     // the tail; the bright core is the middle quarter of it
-    u.uHalfW.value = 0.015 * (flying ? 1 : 0.9);
+    u.uHalfW.value = 0.019 * (flying ? 1 : 0.9);
     if (this.dirty) {
       this.pos.needsUpdate = true; this.prev.needsUpdate = true; this.next.needsUpdate = true; this.dist.needsUpdate = true;
       this.dirty = false;

@@ -45,3 +45,46 @@ export async function run({ G, adv, render, snap, page, out }) {
   console.log("after Space-skip:", JSON.stringify(await info()), "unchanged:", before === (await st()));
   fs.writeFileSync(out + "replay-log.json", JSON.stringify({ before, after, after2 }));
 }
+
+/** A great shot (inside 3 ft from >100 yds) replays by itself, the Settings toggle controls it, and the score does not change. */
+export async function runAuto({ G, adv, render, snap, page, out }) {
+  const info = () => G(() => { const g = window.__golf; return { mode: g.mode, active: g.replayActive, rec: g.replayRec, auto: g.autoReplayIn, strokes: g.strokesNow }; });
+  const sp = await G(() => { const g = window.__golf; const q = g.findSpot("fairway", 100, 135); if (q) g.placeBall(q.x, q.z); return q; });
+  console.log("auto: spot", JSON.stringify(sp));
+  await adv(60);
+  const sol = await G(() => {
+    const g = window.__golf; const base = g.yaw; let best = null;
+    for (const c of ["PW", "GW", "9i", "8i", "SW", "7i"]) {
+      g.setClub(c); const rp = g.recommended;
+      for (let dy = -0.03; dy <= 0.03 && !best; dy += 0.0004) for (let p = Math.max(0.3, rp - 0.1); p <= Math.min(1, rp + 0.1) && !best; p += 0.004) {
+        const r = g.sim(c, p, base + dy, 500000000); if (!r.penalty && r.endToPin <= 0.75) best = { c, p, y: base + dy, d: r.endToPin, holed: r.holed };
+      }
+      if (best) break;
+    }
+    return best;
+  });
+  console.log("auto: solution", JSON.stringify(sol));
+  if (!sol) return;
+  await G((s) => { const g = window.__golf; g.setClub(s.c); g.setYaw(s.y); Math.random = () => 0.5; }, sol);
+  await adv(30);
+  const before = await info();
+  await G((s) => window.__golf.strike(s.p, 0), sol);
+  let sawAuto = false, sawActive = false, f = 0;
+  for (; f < 1500; f++) {
+    await adv(1); const s = await info();
+    if (s.auto >= 0) sawAuto = true;
+    if (s.active && !sawActive) { sawActive = true; console.log("auto replay began", f, "frames after strike; mode", s.mode); await adv(20); await snap("13-auto-replay-start"); }
+    if (sawActive && !s.active) { console.log("auto replay ended after", f, "frames"); break; }
+  }
+  await adv(30); await snap("14-auto-after");
+  const after = await info();
+  console.log("auto: strokes before/after:", before.strokes, after.strokes, "sawAuto", sawAuto, "sawActive", sawActive, "mode", after.mode);
+  // Settings sheet
+  await G(() => { const b = document.getElementById("btn-home"); b.click(); });
+  await adv(5);
+  await G(() => document.getElementById("open-settings").click());
+  await adv(3); await snap("15-settings");
+  const flip = await G(() => { const g = window.__golf; const a = g.replayPrefs.auto; document.getElementById("sw-auto").click(); return { was: a, now: g.replayPrefs.auto, ls: localStorage.getItem("sf-replay-auto") }; });
+  console.log("settings toggle auto:", JSON.stringify(flip));
+  await adv(3); await snap("16-settings-off");
+}

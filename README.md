@@ -39,6 +39,12 @@ A real-time Three.js golf game on all 18 real holes (Front 9 + Back 9, par 72, H
 
 `node scripts/shots.mjs <base> <prefix> m-tee-1,d-putt-5,...` captures quick visual-QA frames.
 
+## Shot tracer & instant replay
+- `src/tracer.ts`: one fixed-size screen-space-width ribbon (Line2-style, shader-expanded, near-plane clipped): warm-white core, brass halo, soft tail; full shots only; stays until the next strike. Buffers are allocated once (~58 KB), a point is written per ~0.9 m, nothing allocates per frame and a resting trail uploads nothing.
+- `src/replay.ts` (rules, prefs, `StateGuard`), `src/replay-ui.ts` + `replay.css` (Replay button, tap-to-skip layer, slow-mo chip, Settings sheet). A replay re-runs the real swing + flight + straight-behind camera on the recorded `ShotResult`; the borrowed game state is saved and restored, so strokes, score, lie, ball and golfer cannot change.
+- Auto replay (Settings, `sf-replay-auto`, default on): holed full shots (eagles or better, aces) and approaches inside 3 ft from more than 100 yds. Slow-mo at impact: `sf-replay-slowmo` (default off).
+- QA: `REPLAY=1 AUTO=1 node scripts/tracer-qa.mjs <h1d|par3|range>` under `flock /tmp/stockfarm-browser.lock`.
+
 ## Scripts
 - `npm run dev` / `npm run build` / `npm test`
 - `node scripts/verify18.mjs http://localhost:4317/stock-farm-golf-game/` (after `npx vite preview --port 4317`): tee views, tee shots, mulligan, restart, full 9-hole round, scorecard; screenshots in tmp-verify/

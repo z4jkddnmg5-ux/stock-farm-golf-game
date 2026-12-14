@@ -50,6 +50,6 @@ for (let i = 0; i < 900; i++) {
 await adv(10); await snap("3-rest");
 for (let i = 0; i < 80 && (await G(() => window.__golf.mode)) === "settle"; i++) await adv(1);
 await adv(40); await snap("4-next-address");
-if (process.env.REPLAY) await import("./tracer-qa-replay.mjs").then((m) => m.run({ G, adv, render, snap, page, out }));
+if (process.env.REPLAY) await import("./tracer-qa-replay.mjs").then(async (m) => { const a = { G, adv, render, snap, page, out }; if (process.env.REPLAY !== "auto") await m.run(a); if (process.env.REPLAY === "auto" || process.env.AUTO) await m.runAuto(a); });
 console.log("errors:", JSON.stringify(errs));
 await browser.close();

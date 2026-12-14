@@ -995,7 +995,7 @@ function flightTick(dt: number): void {
   world.setBall(p);
   world.focusShadow(p);
   world.inFlight = landedAt < 0 && clubId !== "P";
-  if (landedAt < 0) world.addTracerPoint(p);
+  if (landedAt < 0 && clubId !== "P") world.addTracerPoint(p); // full shots only: putts roll on the green and get no tracer
   // camera: launch view for a beat, then chase. The view stays straight on: pitch follows the ball, yaw is clamped to +-8 deg of the line.
   const [halfH, halfV] = halfFovs();
   if (clubId === "P") {
