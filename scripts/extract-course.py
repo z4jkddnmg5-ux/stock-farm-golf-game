@@ -146,6 +146,9 @@ corridors_en = []
 # masks show four pads in a row; pads B (379 yd to the pin, the back tee the traced centerline starts from) and C (357 yd) match the card
 # (Copper 375, Gold/Silver 355) as well as pad A does and both have a clear line to the fairway. Centres in course E/N metres (tee-mask centroids).
 TEE_PADS = {2: [(-252.63, 535.08), (-245.72, 513.15)]}
+# Tee pads re-assigned from the satellite-traced tee masks (pad mask points whose straight distance to the pin best matches the card yardage, with an
+# open driver/approach lane through the lidar canopy; tests/tee-lanes.test.ts). Course E/N metres. Tees not listed keep the mapped elevation-json pick.
+TEE_OVR = {4: {'silver': (-316.92, 83.48)}, 6: {'gold': (-286.95, -60.85), 'silver': (-305.17, -75.58)}, 7: {'gold': (-763.85, 116.9)}, 8: {'copper': (-715.52, 290.32)}, 9: {'copper': (-216.56, 584.69), 'gold': (-199.63, 613.15), 'silver': (-172.17, 626.47)}, 10: {'silver': (-497.15, 858.79)}, 14: {'silver': (-882.33, 340.72)}, 16: {'copper': (-252.42, 511.61), 'silver': (-209.12, 538.74)}}
 def extract(n):
     cfg = cfg_of(n)
     assert abs(cfg["lat0"] - cfg1["lat0"]) < 1e-9 and abs(cfg["lon0"] - cfg1["lon0"]) < 1e-9
@@ -160,6 +163,8 @@ def extract(n):
     for tid, _ in TEE_ORDER:
         card = CARD[tid][n - 1]
         pick[tid] = min(mapped, key=lambda t: abs(t[0] - card))
+    for tid_, (e_, n_) in TEE_OVR.get(n, {}).items():
+        pick[tid_] = (round(float(np.hypot(e_ - cfg["pin_xy"][0], n_ - cfg["pin_xy"][1])) / 0.9144),) + (e_, n_)
     gold = pick["gold"]
     T0 = np.array([gold[1], gold[2]]); PIN = np.array(cfg["pin_xy"], float)
     fwd = (PIN - T0) / np.linalg.norm(PIN - T0); right = np.array([fwd[1], -fwd[0]])
