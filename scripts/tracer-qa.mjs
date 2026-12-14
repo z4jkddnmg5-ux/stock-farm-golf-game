@@ -1,7 +1,7 @@
 // Tracer + replay QA: node scripts/tracer-qa.mjs <h1d|par3|range> [outdir]   (run under flock /tmp/stockfarm-browser.lock)
 import { chromium } from "playwright-core";
 const sc = process.argv[2] || "h1d";
-const out = (process.argv[3] || "/workspace/sf-pr2-qa") + "/tracer-" + sc + "-";
+const out = (process.argv[3] || "/workspace/sf-pr2-qa") + "/tracer-" + sc + "-" + (process.env.TAG || "");
 const base = process.env.BASE || "http://127.0.0.1:5199/stock-farm-golf-game/";
 const W = +(process.env.W || 1280), H = +(process.env.H || 720);
 const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });

@@ -13,6 +13,7 @@ export async function run({ G, adv, render, snap, page, out }) {
   const before = await st();
   await page.click("#btn-replay");
   console.log("after click:", JSON.stringify(await info()));
+  await page.waitForTimeout(900); // let the 0.2 s fade-from-black finish before capturing
   await snap("6-replay-start");
   let shots = { imp: 0, fl: 0, mid: 0, land: 0 }, n = 0, real = 0;
   for (; n < 900; n++) {
@@ -73,10 +74,13 @@ export async function runAuto({ G, adv, render, snap, page, out }) {
   for (; f < 1500; f++) {
     await adv(1); const s = await info();
     if (s.auto >= 0) sawAuto = true;
-    if (s.active && !sawActive) { sawActive = true; console.log("auto replay began", f, "frames after strike; mode", s.mode); await adv(20); await snap("13-auto-replay-start"); }
+    if (s.active && !sawActive) { sawActive = true; console.log("auto replay began", f, "frames after strike; mode", s.mode); await adv(20); await page.waitForTimeout(900); // let the 0.2 s fade-from-black finish before capturing
+    await snap("13-auto-replay-start"); }
     if (sawActive && !s.active) { console.log("auto replay ended after", f, "frames"); break; }
   }
-  await adv(30); await snap("14-auto-after");
+  await adv(30); await page.waitForTimeout(600);
+  console.log("auto-after button:", JSON.stringify(await G(() => { const b = document.getElementById("btn-replay"), g = window.__golf; const cs = getComputedStyle(b); const rc = b.getBoundingClientRect(); return { btn: g.replayButton, rec: g.replayRec, cls: b.className, disp: cs.display, op: cs.opacity, rect: [rc.x, rc.y, rc.width, rc.height], bottom: b.style.bottom, mode: g.mode, club: g.clubId, overlays: [...document.querySelectorAll("#app > .overlay:not(.hide)")].map((e) => e.id) }; })));
+  await snap("14-auto-after");
   const after = await info();
   console.log("auto: strokes before/after:", before.strokes, after.strokes, "sawAuto", sawAuto, "sawActive", sawActive, "mode", after.mode);
   // Settings sheet
