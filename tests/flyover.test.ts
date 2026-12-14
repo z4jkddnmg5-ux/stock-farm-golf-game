@@ -78,7 +78,7 @@ describe("flyover path (real hole data)", () => {
       closest = Math.min(closest, Math.hypot(ex, ey, ez));
     }
     expect(inFrame).toBeGreaterThanOrEqual(20); // the pair stays near the middle of the frame through the beat
-    expect(closest).toBeLessThan(45);
+    expect(closest).toBeLessThan(22); expect(closest).toBeGreaterThan(8); // close enough to read the birds, never through them
     console.log("beat", teeId, "tC", b.tC.toFixed(2), "closest", closest.toFixed(1), "total", p.total.toFixed(2));
   });
   it("builds fast enough to start with no frame hitch (all holes and tees, worst case)", () => {

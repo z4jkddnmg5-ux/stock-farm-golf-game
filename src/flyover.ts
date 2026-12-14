@@ -56,6 +56,7 @@ export const FLY = {
   beatExtra: 2.0, // s the eagle beat adds to the fly-in
   beatDist: 40, // m: the line swings toward the eagles' tree until it passes about this far from it
   beatShift: 28, // m: most it leaves the traced line for the beat
+  beatNear: 20, // m: where the pair should be from the lens at the slowest moment of the pass
 } as const;
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -270,7 +271,7 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
     const flyDur = clamp(4.6 + camEnd / 170, 5.2, 7.6) + (beatOn ? FLY.beatExtra : 0);
     // (beat: the camera slows right down as it passes the eagles)
     const uB = beatOn ? arcAt(pts, beatS) / camEnd : -1;
-    const K = 512, vel = (u: number) => (0.22 + 0.78 * smooth01(0.0, 0.3, u) - 0.74 * smooth01(0.66, 1.0, u)) * (beatOn ? 1 - 0.7 * (1 - smooth01(0, 0.2, Math.abs(u - uB))) : 1);
+    const K = 512, vel = (u: number) => (0.22 + 0.78 * smooth01(0.0, 0.3, u) - 0.74 * smooth01(0.66, 1.0, u)) * (beatOn ? 1 - 0.84 * (1 - smooth01(0, 0.22, Math.abs(u - uB))) : 1);
     const cum = new Float64Array(K + 1);
     for (let k = 1; k <= K; k++) cum[k] = cum[k - 1]! + (vel((k - 1) / K) + vel(k / K)) / 2;
     const ease = (u: number): number => { const t = clamp(u, 0, 1) * K, k = Math.floor(t); return k >= K ? 1 : (cum[k]! + (cum[k + 1]! - cum[k]!) * (t - k)) / cum[K]!; };
@@ -298,8 +299,23 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
       // the pair should be between the lens and their tree (the tree, the pond and the Bitterroots behind them)
       // (and a little ahead of the camera: the view keeps looking forward, toward the green)
       const pl = Math.hypot(pin.x - cam.x, pin.z - cam.z) || 1;
-      const want = { x: cam.x + (bt.x - cam.x) * 0.45 + ((pin.x - cam.x) / pl) * 30, y: cam.y - 2, z: cam.z + (bt.z - cam.z) * 0.45 + ((pin.z - cam.z) / pl) * 30 };
-      beat = { clock0: c.beat.clockNear(want) - tC, tC, dur: 3.4 };
+      // ~FLY.beatNear m from the lens, so the birds read at their size
+      const wx = (bt.x - cam.x) * 0.45 + ((pin.x - cam.x) / pl) * 30, wz = (bt.z - cam.z) * 0.45 + ((pin.z - cam.z) / pl) * 30, wl = Math.hypot(wx, wz) || 1;
+      const want = { x: cam.x + (wx / wl) * FLY.beatNear, y: cam.y - 2, z: cam.z + (wz / wl) * FLY.beatNear };
+      // of the nearby moments of their lap, the one that keeps the pair ~12-26 m off the lens and ahead of it for the most of the beat
+      // (gliding along with the camera rather than flashing past head-on)
+      const c0 = c.beat.clockNear(want) - tC;
+      let best = c0, bs = -Infinity;
+      for (let dc = -14; dc <= 14; dc += 0.25) {
+        let sc = 0;
+        for (let t = tC - 1.4; t <= tC + 1.4; t += 0.1) {
+          const p = base(t).pos, e = c.beat.track(c0 + dc + t), ex = e.x - p.x, ey = e.y - p.y, ez = e.z - p.z, d = Math.hypot(ex, ey, ez);
+          const tpx = pin.x - p.x, tpz = pin.z - p.z, fwd = (ex * tpx + ez * tpz) / ((Math.hypot(ex, ez) || 1) * (Math.hypot(tpx, tpz) || 1));
+          if (d > 11 && d < 26 && fwd > 0.35) sc += 1 - Math.abs(d - FLY.beatNear) / 30;
+        }
+        if (sc > bs + 1e-9) { bs = sc; best = c0 + dc; }
+      }
+      beat = { clock0: best, tC, dur: 3.4 };
     }
     const sample = (t: number): FlyPose => {
       const p = base(t);
@@ -315,7 +331,7 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
         const lx = p.look.x + (e.x - p.look.x) * ww, ly = p.look.y + (e.y - 1.5 - p.look.y) * ww, lz = p.look.z + (e.z - p.look.z) * ww;
         const fx = lx - p.pos.x, fz = lz - p.pos.z, fl = Math.hypot(fx, fz) || 1;
         look = { x: lx, y: ly, z: lz };
-        if ((fx * tpx + fz * tpz) / (fl * tpl) > 0.2) break;
+        if ((fx * tpx + fz * tpz) / (fl * tpl) > 0.05) break; // at most just short of side-on
         ww *= 0.7;
       }
       return { pos: p.pos, look };
