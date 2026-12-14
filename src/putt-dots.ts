@@ -5,7 +5,7 @@ import type { V3 } from "./course";
 
 interface Surface { heightAt(x: number, z: number): number; normalAt(x: number, z: number): V3 }
 const MAX = 160;
-const LIFT = 0.02;
+const LIFT = 0.012; // bead centre height above the turf
 const WHITE = new THREE.Color("#fff7e2"), BRASS = new THREE.Color("#e8c77a");
 
 export class PuttDots {
@@ -22,7 +22,9 @@ export class PuttDots {
   private col = new THREE.Color();
 
   constructor(scene: THREE.Scene, private surface: () => Surface) {
-    const geo = new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2);
+    // flattened beads (not flat discs): from the low camera behind the ball the green is seen at a grazing angle, and a flat disc
+    // foreshortens to a hairline a few dots out. A bead keeps a round silhouette from any angle and still sits on the surface.
+    const geo = new THREE.SphereGeometry(1, 18, 12).scale(1, 0.55, 1);
     const mk = (color: string, opacity: number, order: number, units: number) => {
       const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2 - units, polygonOffsetUnits: -2 - units });
       const mesh = new THREE.InstancedMesh(geo, mat, MAX);
