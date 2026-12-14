@@ -1273,7 +1273,7 @@ export class World {
         " vFocus = mix(0.05, 0.5, 1.0 - smoothstep(1.4, 3.6, dl));",
         // fade out by ~8 m from the ball; the beads strung along the putt line itself stay readable past that
         " float onLine = 1.0 - smoothstep(0.6, 1.3, dl);",
-        " vVis = mix(0.10, 1.0, 1.0 - smoothstep(3.0, 8.0, length(position.xz - uLineA))); vVis = max(vVis, onLine * 0.9);",
+        " vVis = mix(0.03, 1.0, 1.0 - smoothstep(2.5, 7.5, length(position.xz - uLineA))); vVis = max(vVis, onLine * 0.9);",
         " vec3 p = position; p.xz += d * ph * 0.42 * clamp(pct/2.0, 0.15, 1.0);",
         " vCol = ramp(pct); vA = sin(ph*3.14159);",
         " vec4 mv = modelViewMatrix * vec4(p,1.0);",
@@ -1317,7 +1317,7 @@ export class World {
         "void main(){",
         " vec2 ab = uLineB - uLineA; float tl = clamp(dot(position.xz - uLineA, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);",
         " float dl = length(position.xz - uLineA - ab * tl);",
-        " vAl = uAlpha * (0.022 + 0.075 * (1.0 - smoothstep(1.4, 4.0, dl))) * mix(0.08, 1.0, 1.0 - smoothstep(3.0, 8.0, length(position.xz - uLineA)));",
+        " vAl = uAlpha * (0.022 + 0.075 * (1.0 - smoothstep(1.4, 4.0, dl))) * mix(0.03, 1.0, 1.0 - smoothstep(2.5, 7.5, length(position.xz - uLineA)));",
         " vC = color; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
       ].join("\n"),
       fragmentShader: "varying vec3 vC; varying float vAl; void main(){ gl_FragColor = vec4(vC, vAl); }",
