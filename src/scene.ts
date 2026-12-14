@@ -12,6 +12,7 @@ import { findBunkerBoxes, inBox, type BunkerBox } from "./bunkers";
 import { renderQuality, type RenderQuality } from "./render-quality";
 import { PostFX } from "./post";
 import { buildSkyEnvironment, CUMULUS_GLSL, ENV_INTENSITY } from "./sky-ibl";
+import { Mountains } from "./mountains";
 import { boulderSpots, buildBoulders, buildHeroPines, buildHeroSage, SAGE_HERO_DIST, heroMaterials, HERO_HOLES, loadHeroLib, teeMarker, updateHeroLod, type HeroChunk, type HeroMaterials } from "./hero-assets";
 import { configurePbrTexture, isColorMap, nativeStrength, PBR_FILES, TERRAIN_PBR_ALBEDO, TERRAIN_PBR_DEFINES, TERRAIN_PBR_NORMAL, TERRAIN_PBR_PARS, TERRAIN_PBR_ROUGH, type PbrKey, type TerrainPbrUniforms } from "./pbr";
 
@@ -123,6 +124,7 @@ export class World {
   }
   private contact!: THREE.Mesh;
   readonly quality: RenderQuality;
+  private mountains!: Mountains;
   private post: PostFX;
   private turf: TurfField | null = null;
   /** real fairway field (edge SDF / centerline lateral offset / along / tee) for the current hole */
@@ -162,6 +164,9 @@ export class World {
     this.scene.add(this.sun, this.sun.target);
 
     this.buildSky();
+    // real Bitterroot / Sapphire terrain rings (USGS 3DEP + NAIP), built once and re-posed per hole (src/mountains.ts)
+    this.mountains = new Mountains(import.meta.env.BASE_URL, this.quality.mobile, (p) => this.tex(p, true, true));
+    this.scene.add(this.mountains.group);
     this.scene.add(this.hole);
 
     // dimpled, clear-coated ball: crisp specular highlight, still glows enough to read at 250 yds
@@ -293,7 +298,11 @@ export class World {
     this.buildGreenPatch();
     this.buildBunkerPatches();
     this.buildMid();
-    this.buildBackdrop();
+    const mtn = this.mountains;
+    this.loads.push(mtn.ready.then(() => {
+      mtn.setFrame(course.data.frame, course.shared.data.z0);
+      return Promise.all(mtn.texPaths.map((p) => this.shared.get(p)?.done));
+    }));
     this.buildTrees();
     this.buildVeg();
     this.buildTurfBlades();
@@ -883,20 +892,6 @@ export class World {
       return c.midAt(x, z) - 0.25;
     });
     mesh.receiveShadow = true;
-    this.hole.add(mesh);
-  }
-
-  private buildBackdrop(): void {
-    const c = this.course;
-    const mesh = this.gridMeshEN(c.shared.data.backdrop, (x, z) => (c.inMid(x, z, 30) ? c.midAt(x, z) - 8 : c.backdropAt(x, z)));
-    const zt = c.data.frame.zTee;
-    (mesh.material as THREE.Material).onBeforeCompile = (sh) => {
-      sh.uniforms.uSnow = { value: 2150 - zt }; // snowline ~2450 m ASL, in metres above this hole's Gold tee
-      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vSW; varying vec3 vSN;")
-        .replace("#include <project_vertex>", "#include <project_vertex>\nvSW = (modelMatrix * vec4(transformed, 1.0)).xyz; vSN = normalize(mat3(modelMatrix) * objectNormal);");
-      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vSW; varying vec3 vSN; uniform float uSnow;")
-        .replace("#include <map_fragment>", "#include <map_fragment>\nfloat sn = smoothstep(uSnow, uSnow + 380.0, vSW.y + sin(vSW.x * 0.004) * 90.0 + sin(vSW.z * 0.006) * 70.0) * smoothstep(0.45, 0.8, vSN.y);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.45, 1.48, 1.55), sn * 0.85);\nfloat steep = smoothstep(0.85, 0.55, vSN.y) * (1.0 - sn);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.12, 1.08, 1.04), steep * 0.45);");
-    };
     this.hole.add(mesh);
   }
 
