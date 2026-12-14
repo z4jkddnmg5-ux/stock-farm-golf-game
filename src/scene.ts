@@ -599,7 +599,7 @@ export class World {
           // greens: diagonal crosscut checker; collar a denser, darker band
           // greens: smooth light bentgrass (hue from the real 18th green), luminance kept from the NAIP / VR green
           "float gL = dot(col, vec3(0.3, 0.59, 0.11));",
-          "vec3 bentHue = vec3(0.80, 1.0, 0.40);",
+          "vec3 bentHue = vec3(0.68, 1.0, 0.38);", // brighter bent emerald, in step with the fairway palette
           "col = mix(col, bentHue * (max(gL, 0.085) / dot(bentHue, vec3(0.3, 0.59, 0.11))) * 1.5, isGreen * 0.9);",
           // double-cut mow passes (1.1 m): light / dark flips with the view direction, like real cut turf
           "vec2 vdir2 = normalize((vGW - cameraPosition).xz + 1e-4);",
@@ -686,7 +686,7 @@ export class World {
           "col = mix(col, col * vec3(0.86, 0.8, 0.72), wild * soilP * 0.35);",
           // golden cured fescue / straw ground between the plants (drone footage), keeping a little of the photo's variation
           "float strawV = 0.82 + texture2D(uGrain, vGW.xz * 0.6 + 0.13).r * 0.36;",
-          "col = mix(col, vec3(0.3, 0.235, 0.11) * strawV * mix(1.0, 0.8, soilP), wild * (1.0 - sand) * 0.62);",
+          "col = mix(col, vec3(0.3, 0.235, 0.11) * strawV * mix(1.0, 0.8, soilP), wild * (1.0 - sand) * 0.8);",
           // real cart paths: smoother, slightly brighter surface with a soft worn edge
           TERRAIN_PBR_ALBEDO,
           "diffuseColor.rgb = col;",
