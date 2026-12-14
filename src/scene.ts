@@ -251,7 +251,7 @@ export class World {
       const idx: number[] = [];
       for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
       g.setIndex(idx);
-      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false }));
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false }));
       m.frustumCulled = false; m.renderOrder = order; m.visible = false;
       this.scene.add(m);
       return m;
@@ -259,7 +259,7 @@ export class World {
     this.aimEdge = aimStrip("#3a2a12", 0.78, 4);
     this.aimCore = aimStrip("#ffe08a", 0.95, 5);
     this.aimGround = aimStrip("#ffe08a", 0.38, 3);
-    this.targetRing = new THREE.Mesh(new THREE.RingGeometry(0.74, 1, 48), new THREE.MeshBasicMaterial({ color: "#ffd87a", transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: false, depthTest: false }));
+    this.targetRing = new THREE.Mesh(new THREE.RingGeometry(0.74, 1, 48), new THREE.MeshBasicMaterial({ color: "#ffd87a", transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     this.targetRing.renderOrder = 3;
     this.scene.add(this.targetRing);
 
@@ -977,10 +977,17 @@ export class World {
         .replace("#include <map_fragment>", "#include <map_fragment>\ndiffuseColor.rgb *= mix(vec3(0.5, 0.56, 0.52), vec3(1.1, 1.06, 0.92), smoothstep(0.04, 0.85, vTreeY));");
     };
     // keep the address camera (9.5 m behind each tee, looking at the pin) clear of foliage cards; physics still uses every tree
-    const cams = c.data.tees.map((t) => { const l = Math.hypot(c.pin.x - t.u, c.pin.z + t.v) || 1; return { x: t.u - ((c.pin.x - t.u) / l) * 9.5, z: -t.v - ((c.pin.z + t.v) / l) * 9.5 }; });
-    const clear = (t: { x: number; z: number; h: number }) => cams.every((q) => Math.hypot(t.x - q.x, t.z - q.z) > Math.max(5, t.h * 0.35));
+    const cams = c.data.tees.map((t) => { const l = Math.hypot(c.pin.x - t.u, c.pin.z + t.v) || 1; const dx = (c.pin.x - t.u) / l, dz = (c.pin.z + t.v) / l; return { x: t.u - dx * 5, z: -t.v - dz * 5, dx, dz }; });
+    // visual-only (physics still uses every tree): nothing grows within a few metres of the camera, nor in the lane right in front of it
+    // (camera -> first 16 m of the aim line) where a crown would fill the lens
+    const clear = (t: { x: number; z: number; h: number; r: number }) => cams.every((q) => {
+      const rx = t.x - q.x, rz = t.z - q.z, d = Math.hypot(rx, rz);
+      if (d < Math.max(6, t.h * 0.4)) return false;
+      const along = rx * q.dx + rz * q.dz, lat = Math.abs(-rx * q.dz + rz * q.dx);
+      return !(along > -2 && along < 20 && lat < t.r * 0.9 + 1.6);
+    });
     const near = c.trees.filter(clear);
-    const all = [...near, ...c.farTrees];
+    const all = [...near, ...c.farTrees.filter(clear)];
     // per-tree colour families: dark blue-green ponderosa, olive, sun-warmed
     const fam = [[0.86, 0.94, 0.9], [1.0, 1.0, 0.84], [1.08, 1.0, 0.86]];
     // hero holes: real near ponderosas inside the hole get the sculpted .glb pines once they stream in (cards until then)
@@ -1399,7 +1406,7 @@ export class World {
       geo.attributes.position!.needsUpdate = true;
       geo.attributes.color!.needsUpdate = true;
     };
-    write(this.tracerShade, 1.9, 0.5, [0.06, 0.05, 0.04]);
+    write(this.tracerShade, 2.7, 0.8, [0.04, 0.06, 0.1]);
     write(this.tracer, 1, 0.96, [1, 0.95, 0.76]);
   }
   showPreview(path: V3[] | null, landing: V3 | null, ringRadius = 3): void {
@@ -1441,7 +1448,7 @@ export class World {
     this.targetRing.visible = !!landing;
     if (landing) {
       const nrm = this.course.normalAt(landing.x, landing.z);
-      this.targetRing.position.set(landing.x, this.course.heightAt(landing.x, landing.z) + 0.08, landing.z);
+      this.targetRing.position.set(landing.x, this.course.heightAt(landing.x, landing.z) + 0.3, landing.z);
       this.ringN.set(nrm.x, nrm.y, nrm.z);
       this.tiltRing();
       this.targetRing.scale.setScalar(ringRadius);
@@ -1451,63 +1458,60 @@ export class World {
   /** Tunables of the drawn (display-only) aim arc. */
   arcOvershoot = 0; // how far (NDC) the drawn apex may stand above the landing ring on screen
   arcMargin = 0.1; // NDC: how far below the ring the drawn line stays at the ball end, falling to zero at the ring
-  arcBow = 0.05; // sideways bow of the arch as a fraction of the ball -> ring distance
+  arcBulge = 0.08; // screen-space bulge of the arch as a fraction of the ball -> ring distance on screen // sideways bow of the arch as a fraction of the ball -> ring distance
   /** Display-only. From straight behind, the rise and the fall of a lofted shot lie on one vertical line: a hairpin that folds back on itself.
    *  The drawn height above the ground is scaled so the apex stays modest on screen (the line never doubles back vertically), and the line
    *  bows gently to the golfer's right (zero at the ball and at the ring) so it reads as ONE smooth arch from the ball to the landing ring.
    *  Physics, the landing spot and the ring are untouched. */
   private displayArc(): THREE.Vector3[] {
-    const src = this.aimPts, gy = this.aimGy;
+    const src = this.aimPts;
+    this.aimBase = [];
     if (src.length < 3) return src;
-    this.camera.updateMatrixWorld();
-    this.arcVP.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert());
-    const out = src.map((v) => v.clone());
-    this.aimBase = src.map((v) => v.clone());
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    const view = cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
     const a = src[0]!, b = src[src.length - 1]!;
-    let dx = b.x - a.x, dz = b.z - a.z; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
-    const rx = -dz, rz = dx;
-    const v4 = this.arcV4;
-    // height above the straight ground chord ball -> ring (the terrain's own bumps must not wobble the drawn line)
-    const n1 = src.length - 1, g0 = gy[0]!, g1 = gy[n1]!;
-    const hs = src.map((q, i) => Math.max(0, q.y - (g0 + (g1 - g0) * (i / n1))));
+    const n1 = src.length - 1;
     // progress along the ground (the path is sampled evenly in 3D length, near the apex that is not even in ground distance)
     const sg: number[] = [0];
     for (let i = 1; i < src.length; i++) sg.push(sg[i - 1]! + Math.hypot(src[i]!.x - src[i - 1]!.x, src[i]!.z - src[i - 1]!.z));
     const tot = sg[n1]! || 1;
-    const bow = Math.min(10, Math.max(0, this.arcBow * dl));
-    const apply = (c: number) => {
-      for (let i = 0; i < src.length; i++) {
-        const s = sg[i]! / tot;
-        const lin = g0 + (g1 - g0) * s;
-        const lat = bow * 4 * s * (1 - s);
-        out[i]!.set(src[i]!.x + rx * lat, lin + hs[i]! * c, src[i]!.z + rz * lat);
-        this.aimBase[i]!.set(src[i]!.x + rx * lat, lin + 0.04, src[i]!.z + rz * lat);
-      }
+    const aspect = cam.aspect || 1.6;
+    const fwd = new THREE.Vector3(); cam.getWorldDirection(fwd);
+    const ndc = (p: THREE.Vector3): { x: number; y: number; z: number } | null => {
+      const v = p.clone().applyMatrix4(view);
+      if (v.z > -0.3) return null; // behind / at the lens
+      const k = 1 / (-v.z);
+      return { x: v.x * k * cam.projectionMatrix.elements[0]!, y: v.y * k * cam.projectionMatrix.elements[5]!, z: -v.z };
     };
-    // the drawn line must keep climbing on screen toward the ring: at progress s it may not stand higher than the ring minus a margin that
-    // shrinks to zero at the ring (so it never plateaus or doubles back, and arrives into the ring rather than sliding in sideways)
-    const over = () => {
-      const ys: number[] = [];
-      let end = 0;
-      for (let i = 0; i < out.length; i++) {
-        v4.set(out[i]!.x, out[i]!.y, out[i]!.z, 1).applyMatrix4(this.arcVP);
-        const y = v4.w <= 0.05 ? -9 : v4.y / v4.w;
-        ys.push(y); end = y;
-      }
-      let m = -Infinity;
-      for (let i = 0; i < ys.length; i++) {
-        const s = sg[i]! / tot;
-        m = Math.max(m, ys[i]! - (end - this.arcMargin * (1 - s) * (1 - s)));
-      }
-      return m;
-    };
-    apply(1);
-    if (over() <= this.arcOvershoot) return out;
-    let lo = 0.02, hi = 1;
-    apply(lo);
-    if (over() > this.arcOvershoot) return out;
-    for (let k = 0; k < 8; k++) { const mid = (lo + hi) / 2; apply(mid); if (over() > this.arcOvershoot) hi = mid; else lo = mid; }
-    apply(lo);
+    const chord = (i: number): THREE.Vector3 => { const s = sg[i]! / tot; return new THREE.Vector3(a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s, a.z + (b.z - a.z) * s); };
+    void tot;
+    const A = ndc(chord(0)), B = ndc(chord(n1));
+    if (!A || !B) return src;
+    // Built in SCREEN space: the straight ground chord ball -> landing ring, bowed into a gentle parabolic arch (to the golfer's right, away from the
+    // golfer) that starts on the ball and lands exactly on the ring. From behind the ball the real flight is one vertical sheet, so drawing its true
+    // height only gives a hairpin; this is the readable equivalent. Display-only: physics, landing spot and ring are untouched.
+    let cx = (B.x - A.x) * aspect, cy = B.y - A.y;
+    const L = Math.hypot(cx, cy) || 1e-4;
+    let nx = -cy / L, ny = cx / L; // perpendicular to the chord
+    if (Math.abs(nx) > 0.2 ? nx < 0 : ny < 0) { nx = -nx; ny = -ny; } // bulge to the right (or up when the chord runs sideways)
+    const h = Math.min(0.2, Math.max(0.025, this.arcBulge * L));
+    const out: THREE.Vector3[] = [];
+    const tmp = new THREE.Vector3();
+    const N = 64;
+    for (let k = 0; k <= N; k++) {
+      // uniform in SCREEN space (a polyline sampled evenly along the ground is far too coarse near the lens); 1/depth is linear on screen
+      const u = k / N;
+      const invz = (1 - u) / A.z + u / B.z;
+      const off = h * 4 * u * (1 - u);
+      const X = A.x + (B.x - A.x) * u + (nx * off) / aspect, Y = A.y + (B.y - A.y) * u + ny * off;
+      tmp.set(X, Y, 0.5).unproject(cam).sub(cam.position).normalize();
+      const dist = 1 / invz / Math.max(0.2, tmp.dot(fwd));
+      const bias = Math.min(dist * 0.4, 0.6 + dist * 0.015);
+      out.push(cam.position.clone().addScaledVector(tmp, dist - bias));
+    }
+    out[N]!.copy(b).add(new THREE.Vector3(0, 0.3, 0));
+    out[0]!.copy(a).add(new THREE.Vector3(0, 0.02, 0));
     return out;
   }
   private drawAimArc(): void {

@@ -564,9 +564,59 @@ function aimCamera(snap = false): void {
   world.setGreenGrid(clubId === "P" || (lie === "fringe" && d < 30));
   // classic 3rd-person view behind Tanner: on the target line, Tanner just left of centre, ball + line + landing area open
   const look = clubId === "P" ? Math.min(d, 6) : Math.min(Math.max(d, 40), club(clubId).carryYd * YD * 0.9);
-  const cf = thirdPersonCam(ball, dir, clubCategory(clubId), groundAt, look);
+  const cf0 = thirdPersonCam(ball, dir, clubCategory(clubId), groundAt, look);
   void by;
+  const cf = clubId === "P" ? cf0 : clearAddressCam(cf0, dir, look);
   world.setCamera(cf.pos, cf.look, snap, 4);
+}
+
+/** PGA-2K-style address view: the camera stands about 4 m behind the golfer, ~1.9 m up, golfer in the left third. Foliage must never fill the
+ *  frame, so a handful of nearby camera spots are tried and the least occluded wins: no camera inside a canopy, and a clear sight line to the golfer
+ *  and along the first ~60% of the aim line (where the arc rises). The default spot wins unless it is really blocked, so the view stays steady. */
+function clearAddressCam(cf0: { pos: THREE.Vector3; look: THREE.Vector3 }, dir: { x: number; z: number }, lookDist: number): { pos: THREE.Vector3; look: THREE.Vector3 } {
+  const rx = -dir.z, rz = dir.x;
+  const L = Math.min(Math.max(lookDist, 25), 110);
+  const trees = [...course.trees, ...course.farTrees].filter((t) => Math.hypot(t.x - ball.x, t.z - ball.z) < L * 0.7 + 14);
+  // short shots: the landing ring is close and projects at the golfer's head height, so slide the camera to the right of the line; the
+  // golfer (left of the ball) then sits left of the arc and the arc leans away from him towards the ring
+  const sh = Math.min(1, Math.max(0, (112 - L) / 50));
+  const cands0 = [
+    { b: 5.0, u: 2.3, s: -0.5, pen: 0 }, { b: 4.0, u: 2.1, s: -0.5, pen: 0.03 }, { b: 5.0, u: 3.0, s: -0.5, pen: 0.06 },
+    { b: 5.0, u: 2.3, s: 0.9, pen: 0.08 }, { b: 5.0, u: 2.3, s: -1.7, pen: 0.08 },
+    { b: 3.6, u: 2.9, s: 0.9, pen: 0.14 }, { b: 3.6, u: 2.9, s: -1.7, pen: 0.14 },
+    { b: 5.2, u: 3.3, s: -0.45, pen: 0.2 }, { b: 5.2, u: 3.3, s: 1.7, pen: 0.24 }, { b: 5.2, u: 3.3, s: -2.6, pen: 0.24 },
+  ];
+  const cands = cands0.map((c) => ({ ...c, s: c.s + sh }));
+  const inCrown = (x: number, y: number, z: number, grow: number): boolean => {
+    for (const tr of trees) {
+      if (Math.abs(tr.x - x) > tr.r * 2 + 3 || Math.abs(tr.z - z) > tr.r * 2 + 3) continue;
+      if (y < tr.y0 - 0.5 || y > tr.y0 + tr.h + 1) continue;
+      const taper = y < tr.y0 + tr.h * 0.18 ? 0.35 : 1 - Math.max(0, (y - tr.y0) / tr.h) * 0.45; // bare trunk low down, crown tapering up
+      if (Math.hypot(tr.x - x, tr.z - z) < tr.r * taper * grow + 0.4) return true;
+    }
+    return false;
+  };
+  const targets: { x: number; y: number; z: number }[] = [{ x: ball.x - rx * 0.9, y: ball.y + 1.2, z: ball.z - rz * 0.9 }];
+  for (let k = 1; k <= 6; k++) { const f = (k / 6) * 0.6; targets.push({ x: ball.x + dir.x * L * f, y: ball.y + 1.2 + 16 * f, z: ball.z + dir.z * L * f }); }
+  const score = (c: (typeof cands)[number]): { s: number; pos: THREE.Vector3 } => {
+    const cx = ball.x - dir.x * c.b + rx * c.s, cz = ball.z - dir.z * c.b + rz * c.s;
+    const cy = Math.max(ball.y + c.u, groundAt(cx, cz) + 1.2);
+    let sc = c.pen;
+    if (inCrown(cx, cy, cz, 1.35)) sc += 8;
+    let blocked = 0, n = 0;
+    for (const t of targets) for (let k = 1; k <= 18; k++) {
+      const f = k / 19, x = cx + (t.x - cx) * f, y = cy + (t.y - cy) * f, z = cz + (t.z - cz) * f;
+      n++;
+      if (inCrown(x, y, z, 1)) blocked++;
+    }
+    return { s: sc + (blocked / n) * 3, pos: new THREE.Vector3(cx, cy, cz) };
+  };
+  let best = score(cands[0]!);
+  const base = best.s;
+  if (base > 0.15) for (const c of cands.slice(1)) { const r = score(c); if (r.s < best.s) best = r; }
+  (window as unknown as { __addrCam: unknown }).__addrCam = { base: +base.toFixed(2), best: +best.s.toFixed(2), n: trees.length };
+  // aim a little lower so the golfer and ball sit above the swing bar instead of under the HUD
+  return { pos: best.pos, look: cf0.look.clone().setY(cf0.look.y - Math.hypot(cf0.look.x - best.pos.x, cf0.look.z - best.pos.z) * 0.075) };
 }
 
 /** Address-camera framing: try a few real-world camera spots behind the ball and keep the one where the real
