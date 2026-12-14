@@ -31,7 +31,7 @@ export class PuttDots {
       return mesh;
     };
     // a soft dark under-disc keeps the white readable on sunlit bentgrass; the bright dot sits on top of it
-    this.dark = mk("#0d1a11", 0.34, 5, 0);
+    this.dark = mk("#0d1a11", 0.5, 5, 0);
     this.light = mk("#ffffff", 0.94, 6, 1);
     this.light.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
     this.group.add(this.dark, this.light);
@@ -73,9 +73,9 @@ export class PuttDots {
     const cam = camera ? camera.position : null;
     for (let i = 0; i < n; i++) {
       const d = cam ? cam.distanceTo(this.pos[i]!) : 3;
-      const taper = 1 - 0.38 * (n > 1 ? i / (n - 1) : 0);
+      const taper = 1 - 0.22 * (n > 1 ? i / (n - 1) : 0);
       const pop = Math.max(0, Math.min(1, (this.reveal * (n + 4) - i) / 4)); // dots appear one after another
-      const r = Math.min(0.1, 0.017 + 0.0042 * d) * taper * (1 - (1 - pop) * (1 - pop));
+      const r = Math.min(0.105, 0.03 + 0.0062 * d) * taper * (1 - (1 - pop) * (1 - pop));
       this.q.setFromUnitVectors(this.up, this.nrm[i]!);
       this.m.compose(this.tmp.copy(this.pos[i]!).addScaledVector(this.nrm[i]!, LIFT), this.q, this.s.set(r, r, r));
       this.light.setMatrixAt(i, this.m);
