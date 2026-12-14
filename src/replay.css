@@ -1,0 +1,39 @@
+/* Instant replay + Settings: dark pine, brass, copper, Cinzel */
+#btn-replay { position: absolute; z-index: 6; left: 12px; bottom: calc(168px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px 0 11px;
+  border-radius: 18px; background: linear-gradient(180deg, rgba(23,51,38,0.9), rgba(12,26,19,0.92)); border: 1px solid var(--brass); color: var(--brass2);
+  font-family: Cinzel, Georgia, serif; font-weight: 700; font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.4), inset 0 1px 0 rgba(230,199,127,0.16); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  animation: rp-in 0.35s ease-out both; -webkit-tap-highlight-color: transparent; }
+#btn-replay svg { width: 17px; height: 17px; color: var(--copper2); }
+#btn-replay:active { transform: scale(0.96); background: rgba(201,164,92,0.9); color: var(--pine); }
+#btn-replay:active svg { color: var(--pine); }
+#btn-replay.hide { display: none; }
+@keyframes rp-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+#replay-ui { position: absolute; inset: 0; z-index: 30; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; }
+#replay-ui.hide { display: none; }
+.rp-badge { position: absolute; left: 50%; top: calc(14px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); display: flex; align-items: center; gap: 9px; padding: 7px 18px 7px 14px;
+  border-radius: 20px; background: rgba(12,26,19,0.78); border: 1px solid var(--line); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 4px 14px rgba(0,0,0,0.35); }
+.rp-badge i { width: 8px; height: 8px; border-radius: 50%; background: var(--copper2); box-shadow: 0 0 8px var(--copper2); animation: rp-pulse 1.4s ease-in-out infinite; }
+.rp-badge b { font-family: Cinzel, Georgia, serif; font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--brass2); font-weight: 700; }
+@keyframes rp-pulse { 50% { opacity: 0.35; } }
+.rp-hint { position: absolute; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); font-family: Cinzel, Georgia, serif; font-size: 11px; letter-spacing: 0.2em;
+  text-transform: uppercase; color: rgba(244,234,214,0.72); text-shadow: 0 1px 4px rgba(0,0,0,0.7); }
+.rp-slow { position: absolute; right: 14px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 13px; border-radius: 16px;
+  background: rgba(12,26,19,0.78); border: 1px solid var(--line); color: rgba(244,234,214,0.8); font-family: Cinzel, Georgia, serif; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; cursor: pointer; }
+.rp-slow .rp-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--brass2); }
+.rp-slow.on { border-color: var(--brass2); color: var(--brass2); }
+.rp-slow.on .rp-dot { background: var(--copper2); border-color: var(--copper2); box-shadow: 0 0 6px var(--copper2); }
+#replay-fade { position: absolute; inset: 0; z-index: 29; background: #07110c; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
+#replay-fade.on { opacity: 1; }
+#app.replaying #hud, #app.replaying #side, #app.replaying #controls, #app.replaying #shotcard, #app.replaying #toast { opacity: 0; pointer-events: none; }
+
+#settings { z-index: 40; }
+.st-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; text-align: left; padding: 12px 2px; border-top: 1px solid var(--line); }
+.st-row b { display: block; font-family: Cinzel, Georgia, serif; font-size: 15px; color: #fff; letter-spacing: 0.04em; }
+.st-row small { display: block; margin-top: 3px; color: rgba(244,234,214,0.7); font-size: 12px; line-height: 1.35; }
+.sw { flex: none; position: relative; width: 50px; height: 28px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255,255,255,0.08); cursor: pointer; transition: background 0.2s; }
+.sw i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--cream); box-shadow: 0 1px 3px rgba(0,0,0,0.4); transition: transform 0.2s; }
+.sw.on { background: linear-gradient(180deg, var(--copper2), var(--copper)); border-color: var(--brass2); }
+.sw.on i { transform: translateX(22px); background: #fff7ea; }
+@media (max-height: 460px) { #btn-replay { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); } }

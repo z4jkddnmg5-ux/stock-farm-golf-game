@@ -13,6 +13,8 @@ import { renderQuality, type RenderQuality } from "./render-quality";
 import { PostFX } from "./post";
 import { buildSkyEnvironment, CUMULUS_GLSL, ENV_INTENSITY } from "./sky-ibl";
 import { Mountains } from "./mountains";
+import { ShotTracer } from "./tracer";
+import { PuttDots } from "./putt-dots";
 import { boulderSpots, buildBoulders, buildHeroPines, buildHeroSage, SAGE_HERO_DIST, heroMaterials, HERO_HOLES, loadHeroLib, teeMarker, updateHeroLod, type HeroChunk, type HeroMaterials } from "./hero-assets";
 import { configurePbrTexture, isColorMap, nativeStrength, PBR_FILES, TERRAIN_PBR_ALBEDO, TERRAIN_PBR_DEFINES, TERRAIN_PBR_NORMAL, TERRAIN_PBR_PARS, TERRAIN_PBR_ROUGH, type PbrKey, type TerrainPbrUniforms } from "./pbr";
 
@@ -76,9 +78,7 @@ export class World {
   private clothBase!: Float32Array;
   private flagPull = 0;
   private flagPullTarget = 0;
-  private tracer: THREE.Mesh;
-  private tracerShade: THREE.Mesh;
-  private tracerPts: THREE.Vector3[] = [];
+  private tracer = new ShotTracer();
   private ballMark: THREE.Sprite;
   private previewDots: THREE.Points;
   private puttEdge!: THREE.Mesh;
@@ -193,21 +193,8 @@ export class World {
     this.ballMark.visible = false;
     this.scene.add(this.ballMark);
 
-    // shot tracer: a dark edge under a cream core, normal blending so it reads on sky and turf
-    const tracerMat = () => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
-    const tg = () => {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(2400 * 6 * 3), 3));
-      g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(2400 * 6 * 4), 4));
-      return g;
-    };
-    this.tracerShade = new THREE.Mesh(tg(), tracerMat());
-    this.tracer = new THREE.Mesh(tg(), tracerMat());
-    this.tracerShade.frustumCulled = false;
-    this.tracer.frustumCulled = false;
-    this.tracerShade.renderOrder = 4;
-    this.tracer.renderOrder = 5;
-    this.scene.add(this.tracerShade, this.tracer);
+    // shot tracer: one fixed-size screen-space-width ribbon (see tracer.ts)
+    this.scene.add(this.tracer.mesh);
 
     // aim preview arc + landing ring
     const dotTex = this.dotTexture();
@@ -1397,75 +1384,15 @@ export class World {
   private carryRing!: THREE.Mesh;
   private carryT = -1;
   private ripples: { m: THREE.Mesh; t: number }[] = [];
-  clearTracer(): void { this.tracerPts = []; this.apex.visible = false; this.carryRing.visible = false; this.carryT = -1; this.updateTracer(); }
+  clearTracer(): void { this.tracer.clear(); this.apex.visible = false; this.carryRing.visible = false; this.carryT = -1; }
   /** first touchdown: gold carry ring pulses out on the real ground, apex dot marks the top of the flight */
   markLanding(p: V3): void {
     const n = this.course.inBounds(p.x, p.z) ? this.course.normalAt(p.x, p.z) : { x: 0, y: 1, z: 0 };
     this.carryRing.position.set(p.x, p.y + 0.06, p.z);
     this.carryRing.lookAt(p.x + n.x, p.y + 0.06 + n.y, p.z + n.z);
     this.carryRing.visible = true; this.carryT = 0;
-    let top: THREE.Vector3 | null = null;
-    for (const q of this.tracerPts) if (!top || q.y > top.y) top = q;
-    if (top && this.tracerPts.length > 8 && top.y > this.tracerPts[0]!.y + 3) { this.apex.position.copy(top); this.apex.visible = true; }
-  }
-  addTracerPoint(p: V3): void {
-    const last = this.tracerPts[this.tracerPts.length - 1];
-    if (last && last.distanceToSquared(new THREE.Vector3(p.x, p.y, p.z)) < 0.25) return;
-    if (this.tracerPts.length < 2390) this.tracerPts.push(new THREE.Vector3(p.x, p.y + 0.05, p.z));
-  }
-  private updateTracer(): void {
-    const pts = this.tracerPts;
-    const cam = this.camera.position;
-    // a comet: thin, tapered and fading toward the tail, a few px wide at the ball, gone before it reaches the lens
-    const L = this.inFlight ? 75 : 260;
-    const seg: number[] = new Array(pts.length).fill(0); // path distance from the head
-    for (let i = pts.length - 2; i >= 0; i--) seg[i] = seg[i + 1]! + pts[i]!.distanceTo(pts[i + 1]!);
-    const write = (mesh: THREE.Mesh, widthK: number, alphaK: number, rgb: [number, number, number]) => {
-      const geo = mesh.geometry;
-      const pos = geo.attributes.position!.array as Float32Array;
-      const col = geo.attributes.color!.array as Float32Array;
-      let n = 0;
-      const dir = new THREE.Vector3(), toCam = new THREE.Vector3(), side = new THREE.Vector3();
-      const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-      const tail = (i: number) => Math.max(0, 1 - seg[i]! / L);
-      for (let i = 1; i < pts.length && n + 6 <= 2400 * 6; i++) {
-        const a = pts[i - 1]!, b = pts[i]!;
-        const ta = tail(i - 1), tb = tail(i);
-        if (tb <= 0.004) continue;
-        dir.subVectors(b, a);
-        if (dir.lengthSq() < 1e-8) continue;
-        dir.normalize();
-        toCam.subVectors(cam, a);
-        if (toCam.lengthSq() < 1e-8) continue;
-        toCam.normalize();
-        side.crossVectors(dir, toCam);
-        if (side.lengthSq() < 1e-8) continue;
-        side.normalize();
-        const da = a.distanceTo(cam), db = b.distanceTo(cam);
-        // half-width in world units ~ 1.5 px at the head, tapering to a hair; screen-space constant with distance
-        const w = (d: number, t: number) => Math.max(0.004, d * 0.0017) * widthK * (0.1 + 0.9 * t);
-        const al = (d: number, t: number) => alphaK * Math.pow(t, 1.25) * sm(2.5, 10, d);
-        const wa = w(da, ta), wb = w(db, tb);
-        const fa = al(da, ta), fb = al(db, tb);
-        const q = [
-          [a.x + side.x * wa, a.y + side.y * wa, a.z + side.z * wa, fa],
-          [a.x - side.x * wa, a.y - side.y * wa, a.z - side.z * wa, fa],
-          [b.x + side.x * wb, b.y + side.y * wb, b.z + side.z * wb, fb],
-          [b.x - side.x * wb, b.y - side.y * wb, b.z - side.z * wb, fb],
-        ];
-        for (const o of [0, 1, 2, 2, 1, 3]) {
-          const v = q[o]!;
-          pos[n * 3] = v[0]!; pos[n * 3 + 1] = v[1]!; pos[n * 3 + 2] = v[2]!;
-          col[n * 4] = rgb[0]; col[n * 4 + 1] = rgb[1]; col[n * 4 + 2] = rgb[2]; col[n * 4 + 3] = v[3]!;
-          n++;
-        }
-      }
-      geo.setDrawRange(0, n);
-      geo.attributes.position!.needsUpdate = true;
-      geo.attributes.color!.needsUpdate = true;
-    };
-    write(this.tracerShade, 2.7, 0.8, [0.04, 0.06, 0.1]);
-    write(this.tracer, 1, 0.96, [1, 0.95, 0.76]);
+    const top = this.tracer.apex;
+    if (top) { this.apex.position.set(top.x, top.y, top.z); this.apex.visible = true; }
   }
   showPreview(path: V3[] | null, landing: V3 | null, ringRadius = 3): void {
     const pg = this.previewDots.geometry;
@@ -1488,6 +1415,9 @@ export class World {
     this.aimPts = []; this.aimGy = [];
     if (path && path.length > 1 && ringRadius >= 1) {
       const push = (p: V3, lift: number) => {
+  addTracerPoint(p: V3): void { this.tracer.add(p.x, p.y + 0.05, p.z); }
+  /** the trail's live stats (QA / tests) */
+  get tracerInfo(): { points: number; length: number; visible: boolean; bytes: number } { return { points: this.tracer.count, length: this.tracer.length, visible: this.tracer.mesh.visible, bytes: this.tracer.bufferBytes }; }
         const gy = this.course.inBounds(p.x, p.z) ? this.course.heightAt(p.x, p.z) : p.y;
         this.aimPts.push(new THREE.Vector3(p.x, Math.max(p.y, gy) + lift, p.z));
         this.aimGy.push(gy + lift);
@@ -1789,7 +1719,7 @@ export class World {
       if (this.carryT > 4) { this.carryRing.visible = false; this.carryT = -1; }
     }
     if (this.waterNormal) { this.waterNormal.offset.set(this.time * 0.006, this.time * 0.0045); }
-    this.updateTracer();
+    this.tracer.update(this.camera, dt, this.inFlight);
   }
   render(): void {
     // count every pass of a frame together (renderer.info stays meaningful for QA / perf checks)
