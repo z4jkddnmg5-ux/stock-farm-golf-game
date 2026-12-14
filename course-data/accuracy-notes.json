@@ -1,0 +1,99 @@
+{
+ "1": {
+  "layout": "Layout matches satellite; tee complex, fairway, bunkers and green line up",
+  "paths": "99.6% (5 m evidence uncovered); clubhouse network and path by the green now draw in game",
+  "game": "pass"
+ },
+ "2": {
+  "layout": "Layout matches satellite",
+  "paths": "100%",
+  "game": "pass"
+ },
+ "3": {
+  "layout": "Layout matches satellite and the club drone frame; bunkers around the green match",
+  "paths": "100%; photographed-path ghost blended out in the close-up",
+  "game": "pass"
+ },
+ "4": {
+  "layout": "Layout matches satellite and drone; the dogleg and bunkers match",
+  "paths": "99.9%",
+  "game": "pass"
+ },
+ "5": {
+  "layout": "Layout matches satellite",
+  "paths": "100%",
+  "game": "pass"
+ },
+ "6": {
+  "layout": "Layout matches satellite",
+  "paths": "98.8% (17.5 m uncovered, short bits near the tee end of the left path); pond-side path now follows the real road",
+  "game": "pass, minor path gap to review"
+ },
+ "7": {
+  "layout": "Layout matches satellite",
+  "paths": "99.1% (6.5 m)",
+  "game": "pass; drone frame is very dark, satellite used as reference"
+ },
+ "8": {
+  "layout": "Layout matches satellite; pond on the left matches",
+  "paths": "99.9%",
+  "game": "pass"
+ },
+ "9": {
+  "layout": "Layout matches satellite and drone",
+  "paths": "100%",
+  "game": "pass"
+ },
+ "10": {
+  "layout": "Layout matches satellite",
+  "paths": "99.9%",
+  "game": "pass"
+ },
+ "11": {
+  "layout": "Layout matches satellite",
+  "paths": "100%",
+  "game": "pass"
+ },
+ "12": {
+  "layout": "Layout matches satellite",
+  "paths": "100%; path left of the green added along the real path",
+  "game": "pass"
+ },
+ "13": {
+  "layout": "Layout matches satellite; bunkers match the drone frame",
+  "paths": "99.9%",
+  "game": "pass"
+ },
+ "14": {
+  "layout": "Layout matches satellite",
+  "paths": "99.5% (6.5 m)",
+  "game": "pass"
+ },
+ "15": {
+  "layout": "Layout matches satellite; pond on the right matches",
+  "paths": "100%",
+  "game": "pass"
+ },
+ "16": {
+  "layout": "Layout matches satellite; bunkers match",
+  "paths": "99.4% (6.5 m)",
+  "game": "pass"
+ },
+ "17": {
+  "layout": "Layout matches satellite",
+  "paths": "99.2%; fake road-following segment removed, real path across the road toward the green added",
+  "game": "pass"
+ },
+ "18": {
+  "layout": "Layout matches satellite and drone",
+  "paths": "98.3% (9 m uncovered), lowest of the 18",
+  "game": "pass, minor path gap to review"
+ },
+ "rootcause": "The cart path ribbon in src/cartpaths.ts had its triangles wound the wrong way, so the front faces pointed down and back-face culling hid the whole ribbon from above. The Hole 1 path by the green was one visible case. The winding was flipped (a,b,d / b,e,d) and a light smoothing pass was added to take out tracing wobble. After that, the paths draw on all 18 holes in the top-down and close-up shots. The cloud agent working on this should treat that change as already in the working tree.",
+ "issues": [
+  "Small uncovered satellite path evidence: hole 6 (17.5 m), hole 18 (9 m), holes 7, 14 and 16 (6.5 m each), hole 1 (5 m). These are short bits; check them before calling the paths complete.",
+  "Hole 7's club drone frame is nearly black, so that hole was judged from the satellite only.",
+  "The cart path code is wired in through src/scene.ts, which also holds another worker's uncommitted polish. scene.ts is not in this commit.",
+  "Nothing here is deployed."
+ ]
+}

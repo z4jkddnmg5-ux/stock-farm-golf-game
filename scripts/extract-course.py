@@ -78,8 +78,14 @@ xa = np.asarray(Image.open(R1 + "/x3d_a.png")); M_tee = xa[..., 0].copy(); M_fri
 xb = np.asarray(Image.open(R1 + "/x3d_b.png")); M_cart = xb[..., 2].copy(); del xb
 M_water = np.load(R1 + "/water_hr.npy").astype(np.float32)
 NAMES = ["native", "rough", "fairway", "tee", "green", "fringe", "bunker", "fescue", "cart", "water"]
+# Satellite-traced surfaces (scripts/trace-surfaces.py) replace the OSM fairway / rough / bunker polygons, which were badly off.
+TRACED = "course-data/traced-surfaces.png"
+M_traced = np.asarray(Image.open(TRACED)) if os.path.exists(TRACED) else None
 def classes_at(E1, N1):
     pc = (E1 - hx0) / hres - 0.5; pr = (hy1 - N1) / hres - 0.5
+    if M_traced is not None:
+        r_ = np.clip(np.round(pr).astype(int), 0, M_traced.shape[0] - 1); c_ = np.clip(np.round(pc).astype(int), 0, M_traced.shape[1] - 1)
+        return M_traced[r_, c_].astype(np.uint8)
     def ch(a, s=255.0): return ndimage.map_coordinates(a, [pr, pc], order=1, mode="nearest").astype(np.float32) / s
     S = np.zeros(E1.shape, np.uint8)
     S[ch(M_fescue) > 0.35] = 7; S[ch(M_turf) > 0.5] = 1; S[ch(M_fair) > 0.5] = 2; S[ch(M_tee) > 0.5] = 3
@@ -120,7 +126,17 @@ def save(rgb, path, q):
     Image.fromarray((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8)).save(path, quality=q, optimize=True, progressive=True)
     print("  ", path, rgb.shape[1], "x", rgb.shape[0], os.path.getsize(path) // 1024, "KB")
 
-TREES = np.load(PR + "/data-course/trees.npz")  # course-wide lidar canopy
+TREES = dict(np.load(PR + "/data-course/trees.npz"))  # course-wide lidar canopy
+# Cross-check every lidar tree against the satellite: drop clamped-height outliers (45 m 'trees' are lidar noise) and any 'tree'
+# whose crown footprint is open mown turf in the imagery (removed since the 2019 flight, or a spurious return).
+if os.path.exists("course-data/open-turf.png"):
+    OT = cv2.GaussianBlur((np.asarray(Image.open("course-data/open-turf.png")) > 127).astype(np.float32), (0, 0), 1.4 / hres)
+    pc_ = ((TREES["x"] - hx0) / hres - 0.5).round().astype(int); pr_ = ((hy1 - TREES["y"]) / hres - 0.5).round().astype(int)
+    ins = (pc_ >= 0) & (pr_ >= 0) & (pc_ < OT.shape[1]) & (pr_ < OT.shape[0])
+    ot = np.zeros(len(pc_), np.float32); ot[ins] = OT[pr_[ins], pc_[ins]]
+    bad = (TREES["h"] > 40) | (ot > 0.7)
+    print("lidar trees dropped by the satellite check:", int(bad.sum()), "of", len(bad), "(on open turf:", int((ot > 0.7).sum()), ")")
+    TREES = {k: v[~bad] for k, v in TREES.items()}
 TEE_ORDER = [("copper", "Copper"), ("gold", "Gold"), ("silver", "Silver")]
 manifest = {"course": "Stock Farm Club", "place": "Hamilton, Montana", "designer": SC.get("designer"), "nine": "Full 18", "holes": []}
 corridors_en = []
@@ -214,10 +230,10 @@ def extract(n):
         "green": {"u0": float(gu0), "v0": float(gv0), "step": GS, "nu": gnu, "nv": gnv, "scale": 1000, "h": b64i16(gh, 1000),
                   "ring": [[round(float(a), 2), round(float(b), 2)] for a, b in zip(ru, rv)], "stimp": 11, "stats": G["stats"]},
         "pin": {"u": round(float(pu), 2), "v": round(float(pv), 2)},
-        "tees": tees, "centerline": cl,
+        "tees": tees, "centerline": cl, "cartPaths": cart_paths(toGame, U0, V0, U0 + su, V0 + sv),
         "trees": {"scale": 10, "near": trees(ni), "far": trees(fi), "farH": (zEN(TREES["x"][fi], TREES["y"][fi]) - zTee).round(1).tolist()},
         "naip": f"tex/hole{n}-naip.jpg",
-        "sources": ["USGS 3DEP lidar / QL2 bare-earth DEM (MT_RavalliGraniteCusterPowder_2019_B19)", "OpenStreetMap course features", "USDA NAIP imagery", "USGS 3DEP lidar canopy (trees)", "MSGA / USGA scorecard"],
+        "sources": ["USGS 3DEP lidar / QL2 bare-earth DEM (MT_RavalliGraniteCusterPowder_2019_B19)", "Satellite-traced fairways, rough, bunkers, tees (z19 imagery, checked against the club drone tours)", "OpenStreetMap greens, cart paths, water", "USDA NAIP imagery", "USGS 3DEP lidar canopy (trees)", "MSGA / USGA scorecard"],
     }
     s = json.dumps(data, separators=(",", ":"))
     open(f"public/holes/hole-{n}.json", "w").write(s)
@@ -229,6 +245,20 @@ def extract(n):
                               "tees": {t["id"]: t["cardYards"] for t in tees}, "elevChangeFt": round(float(ndimage.map_coordinates(gh, [[(pv - gv0) / GS], [(pu - gu0) / GS]], order=1)[0]) / 0.3048, 1)})
     bake_naip(n, data, S, G, toEN)
 
+CARTP = json.load(open("course-data/cart-paths.json")) if os.path.exists("course-data/cart-paths.json") else None
+def cart_paths(toGame, u0, v0, u1, v1):
+    """traced cart path centre lines in the hole frame (u, v), clipped to the surface box + 6 m; smooth, ~1 m vertices"""
+    if CARTP is None: return None
+    out = []
+    for P_ in CARTP["paths"]:
+        P_ = np.array(P_); u, v = toGame(P_[:, 0], P_[:, 1]); u = np.asarray(u); v = np.asarray(v)
+        ins = (u > u0 - 6) & (u < u1 + 6) & (v > v0 - 6) & (v < v1 + 6)
+        if not ins.any(): continue
+        idx = np.where(ins)[0]; runs = np.split(idx, np.where(np.diff(idx) > 1)[0] + 1)
+        for rr in runs:
+            a, b = max(rr[0] - 1, 0), min(rr[-1] + 2, len(u))
+            if b - a >= 2: out.append([[round(float(x), 2), round(float(y), 2)] for x, y in zip(u[a:b], v[a:b])])
+    return {"width": CARTP["width"], "lines": out}
 def bake_naip(n, D, S, G, toEN):
     s = D["surface"]; u0, v0 = s["u0"], s["v0"]; u1 = u0 + s["nu"]; v1 = v0 + s["nv"]
     MPP = max(0.2, max(u1 - u0, v1 - v0) / 2900)
@@ -244,7 +274,7 @@ def bake_naip(n, D, S, G, toEN):
         mm = cv2.resize(np.isin(cls, ids_).astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR); return cv2.GaussianBlur(mm, (0, 0), blur)
     lum = base.mean(-1, keepdims=True); detail = (lum - lum.mean()) / (lum.std() + 1e-6)
     TURF = {1: ([0.34, 0.47, 0.17], 0.42), 2: ([0.47, 0.63, 0.22], 0.45), 3: ([0.5, 0.66, 0.24], 0.5), 5: ([0.4, 0.6, 0.22], 0.45),
-            7: ([0.72, 0.62, 0.36], 0.3), 0: ([0.58, 0.51, 0.33], 0.2), 8: ([0.74, 0.72, 0.68], 0.55)}
+            7: ([0.72, 0.62, 0.36], 0.3), 0: ([0.58, 0.51, 0.33], 0.2)}
     for cid, (colr, amt) in TURF.items():
         mk = mask([cid], 1.0)[..., None]; c = np.array(colr, np.float32) * (1 + 0.12 * detail)
         if cid in (2, 3): c = c * (1 + np.where((np.floor(V / 7) % 2) == 0, 0.07, -0.06)[..., None])
@@ -254,6 +284,24 @@ def bake_naip(n, D, S, G, toEN):
     rgb = rgb * (1 - 0.88 * bk) + np.clip(sand, 0, 1) * 0.88 * bk
     wt = mask([9], 1.5)[..., None]
     rgb = rgb * (1 - 0.5 * wt) + np.array([0.16, 0.27, 0.30], np.float32) * 0.5 * wt
+    if D.get("cartPaths"):  # cart paths painted from the smooth vector centre lines: crisp anti-aliased edges, real 2.4 m width
+        cm = np.zeros((H, W), np.uint8); wpx = D["cartPaths"]["width"] / MPP
+        for ln in D["cartPaths"]["lines"]:
+            P_ = np.array(ln); xy = np.c_[(P_[:, 0] - u0) / MPP, (v1 - P_[:, 1]) / MPP]
+            cv2.polylines(cm, [np.round(xy * 16).astype(np.int32)], False, 255, max(1, int(round(wpx))), cv2.LINE_AA, shift=4)
+        # erase the photographed path first (it can sit ~1 m off the traced line): inpaint a band 1.8 m wider each side from the ground around it
+        bm = np.zeros((H, W), np.uint8)
+        for ln in D["cartPaths"]["lines"]:
+            P_ = np.array(ln); xy = np.c_[(P_[:, 0] - u0) / MPP, (v1 - P_[:, 1]) / MPP]
+            cv2.polylines(bm, [np.round(xy * 16).astype(np.int32)], False, 255, max(1, int(round(wpx + 3.6 / MPP))), cv2.LINE_8, shift=4)
+        if bm.any():
+            u8 = (np.clip(rgb, 0, 1) * 255).astype(np.uint8)
+            rgb = cv2.inpaint(u8, bm, max(3, int(1.5 / MPP)), cv2.INPAINT_TELEA).astype(np.float32) / 255
+        cmf = (cm.astype(np.float32) / 255)[..., None]
+        edge = np.clip(cmf * (1 - cmf) * 4, 0, 1)
+        conc = np.array([0.76, 0.74, 0.70], np.float32) * (0.95 + 0.05 * np.clip(detail, -2, 2))
+        rgb = rgb * (1 - 0.85 * cmf) + conc * 0.85 * cmf
+        rgb = rgb * (1 - 0.25 * edge)
     gp = f"{VR}/greens/hole-{n}-vr.jpg"
     ring = np.array(D["green"]["ring"]); rp = np.c_[(ring[:, 0] - u0) / MPP, (v1 - ring[:, 1]) / MPP]
     if os.path.exists(gp):
@@ -319,6 +367,9 @@ if len(HOLES) == 18:
     w = cv2.GaussianBlur(nin.astype(np.float32), (0, 0), 8)[..., None]
     save(cv2.resize(grade(n_ * w + w_ * (1 - w), sat=1.1), (1500, 1500), interpolation=cv2.INTER_AREA), "public/tex/backdrop.jpg", 78)
     manifest["shared"] = "holes/course-shared.json"
-    manifest["sources"] = ["USGS 3DEP lidar DEM", "OpenStreetMap course features", "USDA NAIP imagery", "USGS 3DEP lidar canopy", "MSGA scorecard (SFC-Scorecard-8-28-23) / USGA NCRDB"]
+    manifest["sources"] = ["USGS 3DEP lidar DEM", "OpenStreetMap course features", "Satellite-traced fairways, rough, bunkers, tees (z19 imagery)", "USDA NAIP imagery", "USGS 3DEP lidar canopy", "MSGA scorecard (SFC-Scorecard-8-28-23) / USGA NCRDB"]
+    if os.path.exists("public/course-manifest.json"):  # keep keys other scripts own (practice facilities)
+        for k_, v_ in json.load(open("public/course-manifest.json")).items():
+            manifest.setdefault(k_, v_)
     json.dump(manifest, open("public/course-manifest.json", "w"), indent=1)
     print("manifest", [(h["hole"], h["par"], h["tees"]["gold"]) for h in manifest["holes"]])
