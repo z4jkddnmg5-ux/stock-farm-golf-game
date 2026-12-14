@@ -663,8 +663,9 @@ export class World {
           // ---- native ground: dark soil / thatch and olive cured-grass patches between the sage + fescue (no bare tan at 150+ yds)
           "float soilN = texture2D(uGrain, vGW.xz * 0.043).r * 0.6 + texture2D(uGrain, vGW.xz * 0.17 + 0.3).r * 0.4;",
           "float soilP = smoothstep(0.48, 0.68, soilN);",
-          "col = mix(col, col * vec3(0.72, 0.68, 0.62), wild * soilP * 0.55);",
-          "col = mix(col, col * vec3(0.9, 1.04, 0.8), wild * (1.0 - soilP) * 0.4);",
+          // (lighter than before: the club drone footage shows cured straw grass between the sage, not dark bare soil)
+          "col = mix(col, col * vec3(0.8, 0.76, 0.7), wild * soilP * 0.45);",
+          "col = mix(col, col * vec3(1.08, 1.04, 0.84), wild * (1.0 - soilP) * 0.4);",
           // real cart paths: smoother, slightly brighter surface with a soft worn edge
           TERRAIN_PBR_ALBEDO,
           "diffuseColor.rgb = col;",

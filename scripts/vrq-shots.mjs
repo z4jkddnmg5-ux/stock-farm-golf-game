@@ -8,8 +8,8 @@ const base = process.argv[4] ?? "http://127.0.0.1:5199/stock-farm-golf-game/";
 const fr = (process.argv[5] ?? "0.04,0.5,0.9").split(",");
 const paths = JSON.parse(fs.readFileSync("/workspace/sf-pr2-qa/vrq/flypaths.json", "utf8"));
 const W = Number(process.env.VRQ_W ?? 720), H = Number(process.env.VRQ_H ?? 1280);
-const b = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
-for (const h of holes) {
+const launch = () => chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+for (const h of holes) for (let attempt = 0; attempt < 2; attempt++) { const b = await launch(); try {
   const ctx = await b.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
   const page = await ctx.newPage(); const errs = [];
   page.on("console", (m) => { if (m.type() === "error") errs.push(m.text()); });
@@ -26,17 +26,19 @@ for (const h of holes) {
       const w = window.__golf.world; const pr = pitch * Math.PI / 180, yr = yaw * Math.PI / 180;
       const t = { x: x + Math.sin(yr) * Math.cos(pr) * 100, y: y + Math.sin(pr) * 100, z: z - Math.cos(yr) * Math.cos(pr) * 100 };
       w.camera.up.set(0, 1, 0); w.camera.fov = 52; w.camera.far = 90000; w.camera.updateProjectionMatrix();
-      w.setCamera({ x, y, z }, t, true);
+      // the aim-mode controller re-frames the camera every tick: take setCamera over so the flyover viewpoint holds
+      const sc = (w.__vrqSet ??= w.setCamera.bind(w));
+      w.setCamera = () => {};
+      sc({ x, y, z }, t, true);
       window.__vrqCam = { p: { x, y, z }, t };
     }, { x, y, z, pitch, yaw });
     await page.waitForTimeout(3500);
-    await page.evaluate(() => { const w = window.__golf.world, c = window.__vrqCam; w.camera.fov = 52; w.camera.updateProjectionMatrix(); w.setCamera(c.p, c.t, true); });
+    await page.evaluate(() => { const w = window.__golf.world, c = window.__vrqCam; w.camera.fov = 52; w.camera.updateProjectionMatrix(); w.__vrqSet(c.p, c.t, true); });
     await page.waitForTimeout(1200);
     const out = "/workspace/sf-pr2-qa/vrq-" + tag + "-h" + h + "-" + f + ".png";
     await page.screenshot({ path: out, timeout: 240000 });
     console.log(out);
   }
   if (errs.length) console.log("errors h" + h + ":", errs.slice(0, 5).join(" | "));
-  await ctx.close();
-}
-await b.close();
+  await ctx.close(); await b.close(); break;
+} catch (e) { console.log("hole " + h + " attempt " + attempt + " failed: " + String(e).split("\n")[0]); await b.close().catch(() => {}); } }
