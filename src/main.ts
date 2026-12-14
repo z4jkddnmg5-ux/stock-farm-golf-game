@@ -11,6 +11,7 @@ import { CLUBS, GREEN_STIMP, YD, aimDir, autoSelectClub, clearLipClub, club, rec
 import { celebrates, isPutt, newStats, scoreName, scoreToPar, settleShot, type HoleStats } from "./scoring";
 import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
 import { ReplayUi } from "./replay-ui";
+import { ClubPicker, bagFor } from "./club-picker";
 import { FlyoverUi } from "./flyover-ui";
 import { FlyoverLog, FlyoverRun, buildFlyPath, flyInputFor, loadFlyoverPref } from "./flyover";
 import { ReplayClock, StateGuard, freezeRecord, isGreatShot, type ShotRecord } from "./replay";
@@ -875,6 +876,7 @@ function toast(title: string, sub = "", gold = false): void {
 
 // ---------------- swing ----------------
 function swingTap(): void {
+  if (clubPicker?.isOpen) return; // the club picker is open: no swing until it closes
   sfx.unlock();
   $("shotcard").classList.add("hide");
   if (mode === "aim") {
@@ -1283,6 +1285,7 @@ function replayIdle(dt: number): void {
 // fairway, lidar terrain, real pines), then a short dip to dark onto the normal tee camera. Once per hole per round, never on a restart / mulligan /
 // resume, never on the range or the putting green; Settings > Hole flyovers turns it off. It only moves the camera: no game state changes.
 let flyUi: FlyoverUi | undefined;
+let clubPicker: ClubPicker | undefined;
 let fly: { run: FlyoverRun; hole: number } | null = null;
 const flyLog = new FlyoverLog();
 /** ?fly=0 turns flyovers off for a session; automated browsers (QA capture scripts) skip them unless ?fly=1 */
@@ -1433,8 +1436,20 @@ function bindInput(): void {
     el.addEventListener("pointerup", stop); el.addEventListener("pointerleave", stop); el.addEventListener("pointercancel", stop);
   };
   hold("aim-l", -1); hold("aim-r", 1);
-  $("swing").addEventListener("pointerdown", (e) => { e.preventDefault(); swingTap(); });
-  $("club").addEventListener("click", () => { sfx.unlock(); cycleClub(1); });
+  $("swing").addEventListener("pointerdown", (e) => { e.preventDefault(); if (clubPicker?.isOpen) return; swingTap(); });
+  clubPicker = new ClubPicker({
+    context: () => ({ mode, gameMode, overlay: !!document.querySelector(".overlay:not(.hide)") }),
+    bag: () => bagFor(CLUBS, gameMode, lie),
+    current: () => clubId,
+    recommended: () => {
+      if (gameMode !== "round") return null;
+      const d = Math.hypot(course.pin.x - ball.x, course.pin.z - ball.z);
+      return clearLipClub(course, ball, autoSelectClub(d, lie, course.pin.y - ball.y), yaw, lie);
+    },
+    apply: (c) => { if (mode !== "aim") return; clubId = c as ClubId; onClubChanged(); },
+    tick: () => sfx.tick(),
+    unlock: () => sfx.unlock(),
+  });
   $("btn-green").addEventListener("click", () => setCam("green"));
   $("btn-over").addEventListener("click", () => setCam("overhead"));
   $("btn-mute").addEventListener("click", () => { sfx.unlock(); sfx.setMuted(!sfx.muted); $("btn-mute").classList.toggle("on", sfx.muted); $("btn-mute").textContent = sfx.muted ? "🔇" : "🔊"; });
