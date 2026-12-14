@@ -14,6 +14,8 @@ import { ReplayUi } from "./replay-ui";
 import { ClubPicker, bagFor } from "./club-picker";
 import { FlyoverUi } from "./flyover-ui";
 import { FlyoverLog, FlyoverRun, buildFlyPath, flyInputFor, loadFlyoverPref } from "./flyover";
+import { ECAM, EagleCamLog, EagleCamRun, eagleCamPose } from "./eagle-cam";
+import { EagleCamUi } from "./eagle-cam-ui";
 import { ReplayClock, StateGuard, freezeRecord, isGreatShot, type ShotRecord } from "./replay";
 import { Golfer, clubCategory, thirdPersonCam, straightOnDir, frameUse } from "./golfer";
 import { availableGolfers, loadGolferChoice, saveGolferChoice, type GolferDef } from "./golfers";
@@ -27,7 +29,7 @@ interface Manifest { course: string; place: string; holes: ManifestHole[]; share
 interface RangeData { yardage: { yd: number; uv: [number, number] }[]; targets: { uv: [number, number]; ring: [number, number][] }[]; bays: [number, number][] }
 type GameMode = "round" | PracticeKind;
 
-type Mode = "loading" | "intro" | "aim" | "swing" | "flight" | "settle" | "done" | "fly";
+type Mode = "loading" | "intro" | "aim" | "swing" | "flight" | "settle" | "done" | "fly" | "eagle";
 type CamMode = "play" | "green" | "overhead";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const LIE_LABEL: Record<Surface, string> = { tee: "Tee", fairway: "Fairway", rough: "Rough", bunker: "Bunker", green: "Green", fringe: "Fringe", fescue: "Fescue", native: "Native", cart: "Cart Path", water: "Water" };
@@ -237,6 +239,7 @@ function chooseGolfer(id: string): void {
 function openMenu(): void {
   if (mode === "flight" || mode === "swing" || mode === "loading") return;
   abortFlyover();
+  abortEagleCam();
   saveRound();
   hideOverlays();
   mode = "intro";
@@ -359,6 +362,7 @@ function prefetch(n: number): void { if (n >= 1 && n <= HOLES) void holeData(n).
 /** Load hole n (data fetched on demand + cached), dispose the previous hole's GPU resources, tee up. */
 async function loadHole(n: number): Promise<void> {
   if (mode === "loading" && course && course.data.hole === n) return;
+  abortEagleCam(); eaglePending = false;
   if (!(await swapCourse(holeData(n), "Hole " + n))) return;
   gameMode = "round"; range = null; putt = null; savedRound = null; roundBegun = true;
   round.startHole(n);
@@ -478,7 +482,7 @@ function restartHole(): void {
   mode = "aim"; prepareAim(true);
 }
 function restartRound(): void {
-  round.restartRound(); flyLog.reset(); // a new round: each hole flies in again
+  round.restartRound(); flyLog.reset(); eagleLog.reset(); // a new round: each hole flies in again (and the eagles show once more)
   if (course.data.hole === 1) { restartHole(); maybeFlyover(); return; }
   void loadHole(1);
 }
@@ -971,6 +975,8 @@ function tick(dt: number): void {
   if (mode === "intro") {
     // slow scenic drift toward the green
   }
+  if (eaglePending && !eagle && EagleCamLog.canStart({ mode, replay: !!rp || autoReplayIn >= 0, flyover: !!fly, overlay: !!replayUi?.overlayOpen() })) startEagleCam();
+  if (eagle) eagleTick(dt);
 }
 
 interface FlightCam { side: number; back: number; up: number } // side is always 0: the camera never leaves the target line
@@ -1146,6 +1152,8 @@ function finishShot(r: ShotResult): void {
   mode = "settle"; settleT = r.penalty ? 1.8 : 1.15;
   if (!r.holed) restCam();
   lie = surf;
+  // hole 8: the first time the ball comes to rest on / near the green, the eagle cam plays (from the next aim state, never mid-shot)
+  if (eagleLog.shouldQueue({ hole: course.data.hole, round: gameMode === "round" && flyAllowed(), enabled: replayUi?.flyover ?? loadFlyoverPref(), toPin: Math.hypot(course.pin.x - ball.x, course.pin.z - ball.z), holed: r.holed, penalty: !!r.penalty }) && world.eagles) eaglePending = true;
   updateHud();
 }
 
@@ -1303,6 +1311,7 @@ function maybeFlyover(): void {
   } catch { return; }
   fly = { run, hole };
   mode = "fly";
+  if (run.path.beat && world.eagles) world.eagles.pair.clock = run.path.beat.clock0; // hole 8: the pair is gliding by their tree as the camera passes
   world.showPreview(null, null, 3); world.showPuttDots(null); // no aim arc / ring from the air (and the bushes it hides stay put)
   const t = course.data.tees.find((tt) => tt.id === teeId) ?? course.data.tees.find((tt) => tt.default)!;
   const yards = manifest.holes[hole - 1]?.tees[teeId] ?? t.cardYards;
@@ -1329,6 +1338,68 @@ function endFlyover(): void {
   updateHud();
 }
 function skipFlyover(): void { fly?.run.skip(); }
+// ---------------- hole 8 eagle cam ----------------
+// Once per round on hole 8 (18-hole play, Settings > Hole flyovers on): when the ball first comes to rest on / near the green, a ~4.6 s cutaway to the
+// resident bald eagle pair gliding by their cottonwood. It starts only from the aim state and only moves the camera; skip with a tap / Space / Esc;
+// it always cuts back (under the dark layer) to exactly the camera it left. Never during address, a swing or a ball in flight.
+let eagleUi: EagleCamUi | undefined;
+let eagle: { run: EagleCamRun; saved: ReturnType<World["cameraState"]>; moved: boolean } | null = null;
+let eaglePending = false;
+const eagleLog = new EagleCamLog();
+function startEagleCam(): void {
+  const e = world.eagles;
+  eaglePending = false;
+  if (!e || !eagleUi || course.data.hole !== 8) return;
+  eagleLog.played = true;
+  const site = e.pair.site, top = site.tree.y0 + site.tree.h;
+  const tree = { x: site.tree.x, z: site.tree.z, top };
+  const run = new EagleCamRun((t) => eagleCamPose(e.pair.centroid(), tree, (x, z) => course.inBounds(x, z) ? course.heightAt(x, z) : course.midAt(x, z), t));
+  eagle = { run, saved: world.cameraState(), moved: false };
+  mode = "eagle";
+  eagleUi.show();
+  eagleTick(0);
+}
+function eagleTick(dt: number): void {
+  if (!eagle) return;
+  const e = world.eagles;
+  const f = eagle.run.step(dt);
+  if (f.cutIn && e) {
+    // under the dark layer: the pair is put on its lazy circle just off the tree (they are always somewhere on it), then the lens joins them
+    const s = e.pair.site;
+    e.pair.clock = e.pair.clockNear({ x: s.center.x + (s.tree.x - s.center.x) * 0.45, y: s.alt, z: s.center.z + (s.tree.z - s.center.z) * 0.45 });
+    world.showPreview(null, null, 3); world.showPuttDots(null);
+    eagle.moved = true;
+  }
+  if (f.pose) world.setCamera(flyV(f.pose.pos), flyV(f.pose.look), true);
+  if (f.cutBack) endEagleCam();
+  eagleUi?.frame(f.fade, f.caption, f.phase === "out0" || f.phase === "track" || f.phase === "out");
+  if (f.phase === "in" && mode === "eagle") endEagleCam();
+  if (f.phase === "done") { eagleUi?.hide(); eagle = null; }
+}
+/** back to exactly the camera the cutaway left (and the aim state with its HUD) */
+function endEagleCam(): void {
+  if (!eagle) return;
+  if (eagle.moved) world.restoreCamera(eagle.saved);
+  eagle.moved = false;
+  if (mode === "eagle") mode = "aim";
+  eagleUi?.handOff();
+  previewDirty = true;
+  updateHud();
+}
+function skipEagleCam(): void { eagle?.run.skip(); }
+function abortEagleCam(): void {
+  if (!eagle) return;
+  endEagleCam();
+  eagle.run.abort(); eagle = null; eagleUi?.hide();
+}
+(window as unknown as { __eagle: unknown }).__eagle = {
+  get info() { const e = world.eagles; return e ? { clock: +e.pair.clock.toFixed(2), modes: [0, 1].map((i) => e.pair.state(i as 0 | 1).mode), cam: eagle ? eagle.run.phase : null, played: eagleLog.played, pending: eaglePending } : null; },
+  get phase() { return eagle ? eagle.run.phase : null; },
+  skip: () => skipEagleCam(),
+  /** QA: play the eagle cam now (from the aim state) and advance it sec seconds */
+  qaPlay(sec: number) { if (!eagle && mode === "aim") { eagleLog.played = false; eaglePending = true; tick(0); } for (let t = 0; t < sec - 1e-9; t += 1 / 30) { tick(1 / 30); world.update(1 / 30); } return eagle ? eagle.run.phase : null; },
+  dur: ECAM.fadeOut0 + ECAM.track + ECAM.fadeOut + ECAM.fadeIn,
+};
 /** menu / hole change while a flyover runs: end it on the spot */
 function abortFlyover(): void {
   if (!fly) return;
@@ -1420,6 +1491,7 @@ function bindInput(): void {
   const canvas = $("game");
   replayUi = new ReplayUi({ onReplay: () => { sfx.unlock(); startReplay(false); }, onSkip: skipReplay });
   flyUi = new FlyoverUi(() => { sfx.unlock(); skipFlyover(); });
+  eagleUi = new EagleCamUi(() => { sfx.unlock(); skipEagleCam(); });
   let dragX: number | null = null;
   canvas.addEventListener("pointerdown", (e) => { sfx.unlock(); dragX = e.clientX; if (mode === "flight") fast = true; });
   window.addEventListener("pointermove", (e) => {

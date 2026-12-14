@@ -56,7 +56,7 @@ export const EAGLE = {
   perchDur: 26, // s on the perch per cycle
   laps: 2,
   soarSpeed: 9.5, // m/s
-  lag: 1.6, // s the second bird trails the first
+  lag: 1.0, // s the second bird trails the first (~10 m: a pair flying together)
   dt: 0.05, // s between precomputed samples
   minAgl: 6, // m above the ground anywhere away from the tree
   treeClear: 2.5, // m above any other crown they pass over
@@ -74,7 +74,7 @@ export function eagleSite(course: Course): EagleSite | null {
   const water = course.heightAt(center.x, center.z);
   const f0 = Math.atan2(center.z - t.z, center.x - t.x); // facing the pond
   return {
-    perch: [{ x: t.x - 0.7, y: top - 0.35, z: t.z + 0.4 }, { x: t.x + 0.9, y: top - 0.6, z: t.z - 0.5 }],
+    perch: [{ x: t.x - 0.7, y: top - 0.35, z: t.z + 0.4 }, { x: t.x + 1.5, y: top - 0.55, z: t.z - 0.9 }],
     face: [f0 + 0.25, f0 - 0.4],
     tree: { x: t.x, z: t.z, y0: t.y0, h: t.h, r: t.r },
     center, radius: 30, alt: Math.max(water + 27, top + 12),
