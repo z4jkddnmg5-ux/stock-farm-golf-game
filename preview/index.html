@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<meta name="theme-color" content="#10231a" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2310231a' stroke='%23c9a45c' stroke-width='2'/%3E%3Ctext x='16' y='21' font-size='13' text-anchor='middle' fill='%23e6c77f' font-family='Georgia'%3ESF%3C/text%3E%3C/svg%3E" />
+<title>Stock Farm Club · 18 Holes Golf</title>
+  <script type="module" crossorigin src="/stock-farm-golf-game/preview/assets/index-zPlgzOzg.js"></script>
+  <link rel="stylesheet" crossorigin href="/stock-farm-golf-game/preview/assets/index-VjTTRjYg.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="game"></canvas>
+  <div id="vignette"></div>
+  <div id="flash"></div>
+
+  <header id="hud">
+    <div class="row1">
+      <button id="btn-holes" class="hole" aria-label="Choose hole"><span class="brand" id="hud-round">Stock Farm · Front 9</span><span class="hn"><span id="hud-hole">Hole 1 · Par 4</span><i class="caret">▾</i></span></button>
+      <div class="stroke"><small>Stroke</small><b id="hud-stroke">1</b></div>
+    </div>
+    <div class="chips">
+      <div class="chip big"><small>To pin</small><b id="hud-dist">—</b></div>
+      <div class="chip"><small>Elev</small><b id="hud-elev">—</b></div>
+      <div class="chip lie"><small>Lie</small><b id="hud-lie" data-lie="tee">Tee</b></div>
+      <div class="chip wind"><small>Wind</small><b><i id="hud-wind-arrow">↑</i><span id="hud-wind-mph">0 mph</span></b></div>
+    </div>
+  </header>
+
+  <aside id="side">
+    <button id="btn-holes2" class="icon" aria-label="Pick a hole"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Holes</span></button>
+    <button id="btn-green" class="icon" aria-label="Peek green"><svg viewBox="0 0 24 24"><path d="M7 21V3l10 4-10 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><ellipse cx="9" cy="21" rx="6" ry="1.6" fill="currentColor" opacity=".5"/></svg><span>Green</span></button>
+    <button id="btn-over" class="icon" aria-label="Overhead view"><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z M9 4v14 M15 6v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Map</span></button>
+    <button id="btn-mull" class="icon disabled" aria-label="Mulligan"><svg viewBox="0 0 24 24"><path d="M9 7H4V2 M4.6 7A8.5 8.5 0 1 1 3.6 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Mulligan</span><em id="mull-n">3</em></button>
+    <button id="btn-restart" class="icon" aria-label="Restart"><svg viewBox="0 0 24 24"><path d="M4 4v6h6 M4.5 10A8 8 0 1 1 6 17.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Restart</span></button>
+    <button id="btn-band" class="icon" aria-label="Putt distance"><svg viewBox="0 0 24 24"><circle cx="18" cy="17" r="2.2" fill="currentColor"/><path d="M3 17h9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 3"/><path d="M3 12v10" stroke="currentColor" stroke-width="1.6"/></svg><span id="band-name">8–20 ft</span></button>
+    <button id="btn-home" class="icon" aria-label="Main menu"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Menu</span></button>
+    <button id="btn-mute" class="icon" aria-label="Mute">🔊</button>
+  </aside>
+
+  <div id="toast" class="hide"></div>
+  <div id="shotcard" class="hide"></div>
+
+  <footer id="controls">
+    <div id="meter">
+      <div class="zone"></div>
+      <div class="sweet"></div>
+      <div id="meter-fill"></div>
+      <div id="tick" class="hide"></div>
+      <div id="meter-mark" class="hide"></div>
+      <div class="labels"><span>Snap</span><span>Power</span><span>100%</span></div>
+    </div>
+    <div class="bar">
+      <button id="club"><small>Club · tap</small><b id="club-name">Driver</b><span id="club-dist">265 yds</span></button>
+      <button id="aim-l" class="aim" aria-label="Aim left">◀</button>
+      <button id="swing"><span id="swing-label">SWING</span></button>
+      <button id="aim-r" class="aim" aria-label="Aim right">▶</button>
+    </div>
+  </footer>
+
+  <section id="intro" class="overlay">
+    <div class="card">
+      <div class="im-a">
+      <div class="crest">SF</div>
+      <h1>Stock Farm Club</h1>
+      <p class="sub" id="intro-sub">18 Holes · Par 72 · Hamilton, Montana</p>
+      <div class="golfer-pick"><span class="gp-label">Choose your golfer</span><div class="gp-row" id="gp-row"></div></div>
+      <div class="tees">
+        <button class="tee-chip copper" data-tee="copper">Copper<small>3420</small></button>
+        <button class="tee-chip gold on" data-tee="gold">Gold<small>3170</small></button>
+        <button class="tee-chip silver" data-tee="silver">Silver<small>3005</small></button>
+      </div>
+      </div>
+      <div class="im-b">
+      <button id="start" class="cta">Play 18 Holes</button>
+      <div class="row2">
+        <button id="start-range" class="ghost">Driving Range<small>Real north tee line · yardage markers</small></button>
+        <button id="start-putting" class="ghost">Putting Green<small>Practice green · Stimp 11</small></button>
+      </div>
+      <div class="row2"><button id="start-pick" class="ghost">Pick a Hole<small>Play any hole 1–18</small></button><button id="start-back" class="ghost">Start Back 9<small>Hole 10</small></button></div>
+      <p class="mull-note">3 mulligans per nine · Restart any time</p>
+      <ol class="how">
+        <li><b>Drag</b> to aim</li>
+        <li><b>Tap</b> SWING to start</li>
+        <li><b>Tap</b> to set power</li>
+        <li><b>Tap</b> in the gold line to strike pure</li>
+      </ol>
+      <button id="open-about" class="link">About</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="about" class="overlay hide">
+    <div class="card about-card">
+      <div class="crest">SF</div>
+      <h1>About</h1>
+      <p class="sub">Stock Farm Club · Hamilton, Montana</p>
+      <p class="about-body">Every hole, the driving range and the practice putting green are built from real survey data of the property. Tanner Marlatt, the club's director of golf, is your player.</p>
+      <ul class="credits">
+        <li>Terrain and greens: USGS 3D Elevation Program lidar (MT Ravalli/Granite/Custer/Powder 2019)</li>
+        <li>Aerial imagery: USDA NAIP</li>
+        <li>Course and practice-facility outlines: © OpenStreetMap contributors (ODbL)</li>
+        <li>Swing and putting motion: CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, subject 64)</li>
+        <li>Golfer base mesh: MakeHuman / MPFB CC0 assets</li>
+        <li>Rendering: three.js</li>
+      </ul>
+      <div class="row2 one"><button id="about-close" class="ghost">Close</button></div>
+    </div>
+  </section>
+
+  <section id="complete" class="overlay hide">
+    <div class="card">
+      <p class="sub" id="res-sub">Hole 1 · Par 4</p>
+      <h1 id="res-name">Par</h1>
+      <p id="res-strokes" class="strokes">4 strokes · E</p>
+      <div class="stats">
+        <div><small>Fairway</small><b id="st-fw">—</b></div>
+        <div><small>GIR</small><b id="st-gir">—</b></div>
+        <div><small>Putts</small><b id="st-putts">—</b></div>
+        <div><small>Drive</small><b id="st-drive">—</b></div>
+      </div>
+      <button id="next" class="cta">Next · Hole 2</button>
+      <div class="row2"><button id="replay" class="ghost">Replay Hole</button><button id="res-card" class="ghost">Scorecard</button></div>
+    </div>
+  </section>
+
+  <section id="picker" class="overlay hide">
+    <div class="card">
+      <h1 class="pick-title">Pick a Hole</h1>
+      <p class="sub" id="picker-sub">Stock Farm Club · 18 Holes</p>
+      <div id="picker-grid" class="pick-grid"></div>
+      <div class="row2"><button id="picker-card" class="ghost">Scorecard</button><button id="picker-close" class="ghost">Close</button></div>
+    </div>
+  </section>
+
+  <section id="scorecard" class="overlay hide">
+    <div class="card sc-card">
+      <div class="crest">SF</div>
+      <h1 id="sc-title">Front 9 Scorecard</h1>
+      <p class="sub" id="sc-sub">Stock Farm Club</p>
+      <div class="sc-wrap"><table id="sc-table" class="sc-table"></table></div>
+      <button id="sc-again" class="cta">Play 18 Again</button>
+      <div class="row2 one"><button id="sc-close" class="ghost">Back to the hole</button></div>
+    </div>
+  </section>
+
+  <section id="restart" class="overlay hide">
+    <div class="card">
+      <p class="sub">Restart · 3 mulligans per nine</p>
+      <p class="strokes" id="rs-mull">3/3 mulligans left</p>
+      <button id="rs-hole" class="cta">Restart Hole 1</button>
+      <div class="row2"><button id="rs-front" class="ghost">Restart Front 9<small>Hole 1 · 3 new mulligans</small></button><button id="rs-back" class="ghost">Restart Back 9<small>Hole 10 · 3 new mulligans</small></button></div>
+      <div class="row2"><button id="rs-round" class="ghost">Restart Full 18<small>Hole 1 · 3 + 3 mulligans</small></button><button id="rs-cancel" class="ghost">Cancel</button></div>
+    </div>
+  </section>
+
+  <div id="loading">Loading Stock Farm Club…</div>
+</div>
+</body>
+</html>
