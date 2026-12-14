@@ -55,7 +55,8 @@ export class PuttDots {
       this.pos.push(new THREE.Vector3(p.x, sf.heightAt(p.x, p.z), p.z));
     }
     this.group.visible = this.pos.length > 0;
-    if (fresh) this.reveal = 0;
+    void fresh;
+    this.reveal = 1; // always full size: the staggered reveal is suspected of leaving the far dots at zero scale in the running game
     // colour: soft white at the ball, warming to brass toward the end of the shown line
     const n = this.pos.length, ca = this.light.instanceColor!;
     for (let i = 0; i < n; i++) { this.col.copy(WHITE).lerp(BRASS, n > 1 ? Math.pow(i / (n - 1), 1.4) : 0); ca.setXYZ(i, this.col.r, this.col.g, this.col.b); }
