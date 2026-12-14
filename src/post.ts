@@ -27,9 +27,10 @@ export const GRADE_SHADER = {
     " c += vec3(-0.008, 0.002, 0.018) * (1.0 - smoothstep(0.0, 0.42, l));",
     " c += vec3(0.014, 0.007, -0.012) * smoothstep(0.55, 1.0, l);",
     // gentle filmic S-curve + saturation (crisp, clear Montana air rather than haze)
-    " c = mix(c, c * c * (3.0 - 2.0 * c), 0.3);",
+    " c = mix(c, c * c * (3.0 - 2.0 * c), 0.36);",
+    " c = pow(max(c, 0.0), vec3(1.05));", // a touch denser mids (the flyover finish: gamma 0.94)
     " float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722));",
-    " c = mix(vec3(l2), c, 1.17);",
+    " c = mix(vec3(l2), c, 1.24);",
     // subtle edge vignette (aspect-correct so phones don't get a tunnel)
     " vec2 q = vUv - 0.5; q.x *= max(uAspect, 1.0); q.y *= max(1.0 / uAspect, 1.0) * 0.8;",
     " c *= 1.0 - smoothstep(0.42, 1.0, length(q)) * uVignette;",
