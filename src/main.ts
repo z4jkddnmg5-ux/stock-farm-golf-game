@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { Course, SharedTerrain, type HoleData, type SharedData, type Surface, type V3 } from "./course";
 import { World } from "./scene";
 import { Sfx } from "./audio";
-import { CLUBS, YD, aimDir, autoSelectClub, club, recommendPower, simulateShot, yawTo, type ClubId, type ShotResult } from "./physics";
+import { CLUBS, YD, aimDir, autoSelectClub, club, recommendPower, simulateShot, yawTo, type ClubId, type CourseLike, type ShotResult } from "./physics";
 import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } from "./scoring";
 import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
 import { Golfer, clubCategory, thirdPersonCam } from "./golfer";
@@ -605,6 +605,30 @@ function frameAddress(dir: { x: number; z: number }, lx: number, lz: number): { 
   return best;
 }
 
+/** Aim-arc course. A real bunker lip rises in front of a ball sitting in the recess, so the preview
+ *  dies in the sand and the landing ring draws on top of the golfer. For the arc only, keep the
+ *  floor under the ball and let the shot fly out the way a fairway lie does. The struck ball still
+ *  uses the real course. */
+function previewCourse(): CourseLike {
+  if (lie !== "bunker") return course;
+  const y0 = ball.y, x0 = ball.x, z0 = ball.z;
+  const near = (x: number, z: number) => Math.hypot(x - x0, z - z0) < 22 && course.bunkerWeight(x, z) > 0.015;
+  return {
+    heightAt(x, z) {
+      const h = course.heightAt(x, z);
+      return near(x, z) ? Math.min(h, y0 + 0.015) : h;
+    },
+    normalAt: (x, z) => course.normalAt(x, z),
+    surfaceAt(x, z) {
+      const s = course.surfaceAt(x, z);
+      return near(x, z) && s === "bunker" ? "fairway" : s;
+    },
+    inBounds: (x, z) => course.inBounds(x, z),
+    treesNear: () => [],
+    pin: course.pin,
+  };
+}
+
 function refreshPreview(): void {
   previewDirty = false;
   const d = Math.hypot(course.pin.x - ball.x, course.pin.z - ball.z);
@@ -623,7 +647,7 @@ function refreshPreview(): void {
       breakRead = breakFromPath(ball, course.pin, sr.path);
     }
   } else {
-    const r = simulateShot(course, ball, { club: clubId, power: 1, accuracy: 0, yaw, wind: { x: 0, z: 0 }, lie }, { stopAtLanding: true, noTrees: true, noCup: true });
+    const r = simulateShot(previewCourse(), ball, { club: clubId, power: 1, accuracy: 0, yaw, wind: { x: 0, z: 0 }, lie }, { stopAtLanding: true, noTrees: true, noCup: true });
     const land = r.path[r.path.length - 1]!;
     world.showPreview(r.path, land, 2 + club(clubId).carryYd * 0.012);
   }
@@ -819,12 +843,18 @@ function flightTick(dt: number): void {
   if (clubId === "P") {
     const dir = aimDir(yaw);
     world.setCamera(new THREE.Vector3(p.x - dir.x * 2.8, course.heightAt(p.x - dir.x * 2.8, p.z - dir.z * 2.8) + 1.05, p.z - dir.z * 2.8), new THREE.Vector3(p.x + dir.x * 2, p.y, p.z + dir.z * 2), false, 3);
-  } else if (shotT > 0.75) { // hold the 3rd-person view a beat: Tanner's high finish as the ball climbs away
-    const v = samplePath(r, Math.max(0, shotT - 0.25));
+  } else if (shotT > 0.42) { // hold the address view through impact, then stay with the ball
+    const v = samplePath(r, Math.max(0, shotT - 0.16));
     let hx = p.x - v.x, hz = p.z - v.z; const hl = Math.hypot(hx, hz);
     if (hl < 0.05) { const d = aimDir(yaw); hx = d.x; hz = d.z; } else { hx /= hl; hz /= hl; }
-    const back = landedAt >= 0 ? 10 : 15;
-    world.setCamera(new THREE.Vector3(p.x - hx * back, p.y + (landedAt >= 0 ? 4 : 5.5), p.z - hz * back), new THREE.Vector3(p.x + hx * 4, p.y, p.z + hz * 4), false, landedAt >= 0 ? 2.2 : 1.6);
+    const back = landedAt >= 0 ? 8 : 11;
+    const up = landedAt >= 0 ? 2.6 : 3.2;
+    world.setCamera(
+      new THREE.Vector3(p.x - hx * back, p.y + up, p.z - hz * back),
+      new THREE.Vector3(p.x, p.y + 0.25, p.z),
+      false,
+      landedAt >= 0 ? 5 : 9,
+    );
   }
   if (shotT >= r.duration) finishShot(r);
 }

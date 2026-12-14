@@ -74,8 +74,15 @@ export class World {
   private flagPull = 0;
   private flagPullTarget = 0;
   private tracer: THREE.Mesh;
+  private tracerShade: THREE.Mesh;
   private tracerPts: THREE.Vector3[] = [];
+  private ballMark: THREE.Sprite;
   private previewDots: THREE.Points;
+  private puttEdge!: THREE.Mesh;
+  private aimEdge!: THREE.Mesh;
+  private aimCore!: THREE.Mesh;
+  private aimPts: THREE.Vector3[] = [];
+  private aimRing = 3;
   private targetRing: THREE.Mesh;
   private beads!: THREE.Points;
   private gridLines!: THREE.LineSegments;
@@ -161,20 +168,35 @@ export class World {
       dx.fillStyle = g; dx.beginPath(); dx.arc(cx, cy, 3.6, 0, Math.PI * 2); dx.fill();
     }
     const dimple = new THREE.CanvasTexture(dc); dimple.wrapS = dimple.wrapT = THREE.RepeatWrapping;
-    const ballMat = new THREE.MeshPhysicalMaterial({ color: "#ffffff", roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.08, normalMap: dimple, normalScale: new THREE.Vector2(0.6, 0.6), emissive: new THREE.Color("#ffffff"), emissiveIntensity: 0.2, envMapIntensity: 1.2 });
+    const ballMat = new THREE.MeshPhysicalMaterial({ color: "#ffffff", roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.08, normalMap: dimple, normalScale: new THREE.Vector2(0.6, 0.6), emissive: new THREE.Color("#fffaf0"), emissiveIntensity: 0.45, envMapIntensity: 1.2, fog: false });
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), ballMat);
     this.ball.castShadow = true;
+    this.ball.renderOrder = 5;
     this.scene.add(this.ball);
-    this.ballGlow = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: "#fff4d6", transparent: true, opacity: 0.18, depthWrite: false }));
+    this.ballGlow = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: "#fff4d6", transparent: true, opacity: 0.18, depthWrite: false, fog: false }));
     this.scene.add(this.ballGlow);
+    // constant-size ring so the ball stays findable against sky and clouds
+    this.ballMark = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.ballMarkTexture(), transparent: true, depthWrite: false, depthTest: false, fog: false, sizeAttenuation: false }));
+    this.ballMark.scale.set(0.064, 0.064, 1);
+    this.ballMark.renderOrder = 6;
+    this.ballMark.visible = false;
+    this.scene.add(this.ballMark);
 
-    // shot tracer ribbon
-    const tg = new THREE.BufferGeometry();
-    tg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(2400 * 6), 3));
-    tg.setAttribute("color", new THREE.BufferAttribute(new Float32Array(2400 * 6), 3));
-    this.tracer = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    // shot tracer: a dark edge under a cream core, normal blending so it reads on sky and turf
+    const tracerMat = () => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
+    const tg = () => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(2400 * 6), 3));
+      g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(2400 * 6), 3));
+      return g;
+    };
+    this.tracerShade = new THREE.Mesh(tg(), tracerMat());
+    this.tracer = new THREE.Mesh(tg(), tracerMat());
+    this.tracerShade.frustumCulled = false;
     this.tracer.frustumCulled = false;
-    this.scene.add(this.tracer);
+    this.tracerShade.renderOrder = 4;
+    this.tracer.renderOrder = 5;
+    this.scene.add(this.tracerShade, this.tracer);
 
     // aim preview arc + landing ring
     const dotTex = this.dotTexture();
@@ -186,22 +208,47 @@ export class World {
     this.puffTex = dotTex;
     const pg = new THREE.BufferGeometry();
     pg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(300 * 3), 3));
-    this.previewDots = new THREE.Points(pg, new THREE.PointsMaterial({ size: 0.7, map: dotTex, color: "#fff1c9", transparent: true, depthWrite: false, sizeAttenuation: true, fog: false }));
-    this.previewDots.frustumCulled = false;
-    // a preview dot that passes close to the camera (bunker / short-game cameras) must not balloon into a huge disc
-    (this.previewDots.material as THREE.PointsMaterial).onBeforeCompile = (sh) => {
-      sh.vertexShader = sh.vertexShader.replace("#include <fog_vertex>", "#include <fog_vertex>\n  gl_PointSize = min(gl_PointSize, 14.0 * " + (Math.min(2, (globalThis.devicePixelRatio || 1))).toFixed(2) + ");");
+    const dotMat = new THREE.PointsMaterial({ size: 0.7, map: dotTex, color: "#ffe7a0", transparent: true, depthWrite: false, sizeAttenuation: true, fog: false });
+    // own program: a shared points program would drop this cap, and a close bunker dot becomes a screen-filling disc
+    dotMat.customProgramCacheKey = () => "sf-aim-dots";
+    const pxCap = (Math.min(2, (globalThis.devicePixelRatio || 1))).toFixed(2);
+    dotMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace("#include <fog_vertex>", "#include <fog_vertex>\n  gl_PointSize = clamp(gl_PointSize, 5.0, 16.0 * " + pxCap + ");");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <map_particle_fragment>", "#include <map_particle_fragment>\n  float sfD = length(gl_PointCoord - vec2(0.5));\n  if (sfD > 0.46) discard;\n  diffuseColor.rgb = mix(vec3(0.22, 0.12, 0.04), diffuseColor.rgb, smoothstep(0.36, 0.2, sfD));");
     };
+    this.previewDots = new THREE.Points(pg, dotMat);
+    this.previewDots.frustumCulled = false;
+    this.previewDots.renderOrder = 4;
     this.scene.add(this.previewDots);
-    // putt aim line: a soft continuous ribbon draped on the green under the marching dots
-    const rg = new THREE.BufferGeometry();
-    rg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(300 * 2 * 3), 3));
-    const ri: number[] = [];
-    for (let i = 0; i < 299; i++) { const a = i * 2; ri.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
-    rg.setIndex(ri);
-    this.puttRibbon = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color: "#f6e7b8", transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-    this.puttRibbon.frustumCulled = false; this.puttRibbon.renderOrder = 3; this.puttRibbon.visible = false;
-    this.scene.add(this.puttRibbon);
+    // putt aim line: a dark edge under a brass core, wide enough to read on bentgrass
+    const ribbon = (color: string, opacity: number, order: number) => {
+      const rg = new THREE.BufferGeometry();
+      rg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(300 * 2 * 3), 3));
+      const ri: number[] = [];
+      for (let i = 0; i < 299; i++) { const a = i * 2; ri.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+      rg.setIndex(ri);
+      const m = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      m.frustumCulled = false; m.renderOrder = order; m.visible = false;
+      this.scene.add(m);
+      return m;
+    };
+    this.puttEdge = ribbon("#142016", 0.72, 3);
+    this.puttRibbon = ribbon("#fff1c2", 0.92, 4);
+    // full-shot aim arc: a dark edge under a brass line, same read from a bunker or the fairway
+    const aimStrip = (color: string, opacity: number, order: number) => {
+      const n = 200;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 2 * 3), 3));
+      const idx: number[] = [];
+      for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+      g.setIndex(idx);
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+      m.frustumCulled = false; m.renderOrder = order; m.visible = false;
+      this.scene.add(m);
+      return m;
+    };
+    this.aimEdge = aimStrip("#3a2a12", 0.78, 4);
+    this.aimCore = aimStrip("#ffe08a", 0.95, 5);
     this.targetRing = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48), new THREE.MeshBasicMaterial({ color: "#ffd87a", transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     this.targetRing.renderOrder = 3;
     this.scene.add(this.targetRing);
@@ -324,6 +371,15 @@ export class World {
     const gr = x.createRadialGradient(32, 32, 0, 32, 32, 30);
     gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.45, "rgba(255,240,200,0.95)"); gr.addColorStop(1, "rgba(255,220,150,0)");
     x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  /** Screen-stable ball marker: dark ring, clear middle so the white ball sits inside it. */
+  private ballMarkTexture(): THREE.Texture {
+    const c = document.createElement("canvas"); c.width = c.height = 128;
+    const x = c.getContext("2d")!;
+    x.clearRect(0, 0, 128, 128);
+    x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.strokeStyle = "rgba(28,18,8,0.9)"; x.lineWidth = 10; x.stroke();
+    x.beginPath(); x.arc(64, 64, 52, 0, Math.PI * 2); x.strokeStyle = "rgba(255,236,190,0.95)"; x.lineWidth = 4; x.stroke();
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   }
 
@@ -1283,37 +1339,47 @@ export class World {
     if (this.tracerPts.length < 2390) this.tracerPts.push(new THREE.Vector3(p.x, p.y + 0.05, p.z));
   }
   private updateTracer(): void {
-    const geo = this.tracer.geometry;
-    const pos = geo.attributes.position!.array as Float32Array;
-    const col = geo.attributes.color!.array as Float32Array;
     const pts = this.tracerPts;
     const cam = this.camera.position;
-    let n = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1]!, b = pts[i]!;
-      const dir = b.clone().sub(a).normalize();
-      const toCam = cam.clone().sub(a).normalize();
-      const sideA = dir.clone().cross(toCam).normalize();
-      const da = a.distanceTo(cam), db = b.distanceTo(cam);
-      const wa = Math.min(1.1, Math.max(0.03, da * 0.0034)), wb = Math.min(1.1, Math.max(0.03, db * 0.0034));
-      const near = (d: number) => Math.min(1, Math.max(0, (d - 1.5) / 9));
-      // comet: faint at the tee end, hot right behind the ball
-      const ua = (i - 1) / pts.length, ub = i / pts.length;
-      const fa = (0.1 + 0.9 * Math.pow(ua, 1.6)) * near(da), fb = (0.1 + 0.9 * Math.pow(ub, 1.6)) * near(db);
-      const quad = [a.clone().addScaledVector(sideA, wa), a.clone().addScaledVector(sideA, -wa), b.clone().addScaledVector(sideA, wb), b.clone().addScaledVector(sideA, -wb)];
-      const order = [0, 1, 2, 2, 1, 3];
-      const fade = [fa, fa, fb, fb];
-      for (const o of order) {
-        pos[n * 3] = quad[o]!.x; pos[n * 3 + 1] = quad[o]!.y; pos[n * 3 + 2] = quad[o]!.z;
-        const f = fade[o]!;
-        const hot = f * f;
-        col[n * 3] = 1.0 * f; col[n * 3 + 1] = (0.72 + 0.26 * hot) * f; col[n * 3 + 2] = (0.38 + 0.5 * hot) * f;
-        n++;
+    const write = (mesh: THREE.Mesh, widthK: number, rgb: (f: number) => [number, number, number]) => {
+      const geo = mesh.geometry;
+      const pos = geo.attributes.position!.array as Float32Array;
+      const col = geo.attributes.color!.array as Float32Array;
+      let n = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1]!, b = pts[i]!;
+        const dir = b.clone().sub(a);
+        if (dir.lengthSq() < 1e-8) continue;
+        dir.normalize();
+        const toCam = cam.clone().sub(a);
+        if (toCam.lengthSq() < 1e-8) continue;
+        toCam.normalize();
+        const sideA = dir.clone().cross(toCam);
+        if (sideA.lengthSq() < 1e-8) continue;
+        sideA.normalize();
+        const da = a.distanceTo(cam), db = b.distanceTo(cam);
+        // a few pixels wide at any distance, never a ribbon that fills the frame
+        const w = (d: number) => Math.min(0.55, Math.max(0.025, d * 0.0042)) * widthK;
+        const near = (d: number) => Math.min(1, Math.max(0.62, (d - 0.25) / 5));
+        const ua = (i - 1) / pts.length, ub = i / pts.length;
+        const fa = (0.55 + 0.45 * ua) * near(da), fb = (0.55 + 0.45 * ub) * near(db);
+        const wa = w(da), wb = w(db);
+        const quad = [a.clone().addScaledVector(sideA, wa), a.clone().addScaledVector(sideA, -wa), b.clone().addScaledVector(sideA, wb), b.clone().addScaledVector(sideA, -wb)];
+        const order = [0, 1, 2, 2, 1, 3];
+        const fade = [fa, fa, fb, fb];
+        for (const o of order) {
+          pos[n * 3] = quad[o]!.x; pos[n * 3 + 1] = quad[o]!.y; pos[n * 3 + 2] = quad[o]!.z;
+          const c = rgb(fade[o]!);
+          col[n * 3] = c[0]; col[n * 3 + 1] = c[1]; col[n * 3 + 2] = c[2];
+          n++;
+        }
       }
-    }
-    geo.setDrawRange(0, n);
-    geo.attributes.position!.needsUpdate = true;
-    geo.attributes.color!.needsUpdate = true;
+      geo.setDrawRange(0, n);
+      geo.attributes.position!.needsUpdate = true;
+      geo.attributes.color!.needsUpdate = true;
+    };
+    write(this.tracerShade, 2.15, (f) => [0.1 * f, 0.07 * f, 0.04 * f]);
+    write(this.tracer, 1, (f) => [1 * f, 0.94 * f, 0.72 * f]);
   }
   showPreview(path: V3[] | null, landing: V3 | null, ringRadius = 3): void {
     const pg = this.previewDots.geometry;
@@ -1330,8 +1396,25 @@ export class World {
     }
     pg.setDrawRange(0, n);
     pg.attributes.position!.needsUpdate = true;
-    (this.previewDots.material as THREE.PointsMaterial).size = ringRadius < 1 ? 0.1 : Math.max(0.07, ringRadius * 0.12);
+    (this.previewDots.material as THREE.PointsMaterial).size = ringRadius < 1 ? 0.16 : Math.max(0.18, ringRadius * 0.12);
     this.updatePuttRibbon(ringRadius < 1 ? path : null);
+    this.aimPts = [];
+    if (path && path.length > 1 && ringRadius >= 1) {
+      const push = (p: V3, lift: number) => {
+        const gy = this.course.inBounds(p.x, p.z) ? this.course.heightAt(p.x, p.z) : p.y;
+        this.aimPts.push(new THREE.Vector3(p.x, Math.max(p.y, gy) + lift, p.z));
+      };
+      push(path[0]!, 0.18);
+      let acc = 0;
+      for (let i = 1; i < path.length && this.aimPts.length < 190; i++) {
+        const a = path[i - 1]!, b = path[i]!;
+        acc += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        if (acc >= 1.6) { acc = 0; push(b, 0.2); }
+      }
+      push(path[path.length - 1]!, 0.22);
+    }
+    this.drawAimArc();
+    this.aimRing = ringRadius;
     this.targetRing.visible = !!landing;
     if (landing) {
       const nrm = this.course.normalAt(landing.x, landing.z);
@@ -1340,26 +1423,60 @@ export class World {
       this.targetRing.scale.setScalar(ringRadius);
     }
   }
+  /** Brass aim arc, a few pixels wide at any distance, cleared of the sand. */
+  private drawAimArc(): void {
+    const pts = this.aimPts;
+    const cam = this.camera.position;
+    const fill = (mesh: THREE.Mesh, widthK: number) => {
+      if (pts.length < 2) { mesh.visible = false; return; }
+      const arr = mesh.geometry.attributes.position!.array as Float32Array;
+      const n = Math.min(pts.length, 200);
+      for (let i = 0; i < n; i++) {
+        const a = pts[Math.max(0, i - 1)]!, b = pts[Math.min(n - 1, i + 1)]!;
+        const dir = b.clone().sub(a);
+        if (dir.lengthSq() < 1e-8) dir.set(0, 0, 1);
+        dir.normalize();
+        const p = pts[i]!;
+        const toCam = cam.clone().sub(p);
+        if (toCam.lengthSq() < 1e-6) toCam.set(0, 1, 0);
+        toCam.normalize();
+        const side = dir.clone().cross(toCam);
+        if (side.lengthSq() < 1e-8) side.set(1, 0, 0);
+        side.normalize();
+        const w = Math.min(0.42, Math.max(0.028, p.distanceTo(cam) * 0.0036)) * widthK;
+        arr[i * 6] = p.x + side.x * w; arr[i * 6 + 1] = p.y + side.y * w; arr[i * 6 + 2] = p.z + side.z * w;
+        arr[i * 6 + 3] = p.x - side.x * w; arr[i * 6 + 4] = p.y - side.y * w; arr[i * 6 + 5] = p.z - side.z * w;
+      }
+      mesh.geometry.setDrawRange(0, Math.max(0, (n - 1) * 6));
+      mesh.geometry.attributes.position!.needsUpdate = true;
+      mesh.visible = true;
+    };
+    fill(this.aimEdge, 1.65);
+    fill(this.aimCore, 1);
+  }
   private updatePuttRibbon(path: V3[] | null): void {
-    const m = this.puttRibbon;
-    if (!path || path.length < 3) { m.visible = false; return; }
-    const step = Math.max(1, Math.ceil(path.length / 298));
-    const pts: V3[] = [];
-    for (let i = 0; i < path.length; i += step) pts.push(path[i]!);
-    if (pts[pts.length - 1] !== path[path.length - 1]) pts.push(path[path.length - 1]!);
-    const arr = m.geometry.attributes.position!.array as Float32Array;
-    const n = Math.min(pts.length, 299);
-    for (let i = 0; i < n; i++) {
-      const a = pts[Math.max(0, i - 1)]!, b = pts[Math.min(n - 1, i + 1)]!;
-      let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-      const w = 0.028 * (1 - 0.55 * (i / Math.max(1, n - 1))); // tapers toward the cup
-      const p = pts[i]!;
-      arr[i * 6] = p.x - dz * w; arr[i * 6 + 1] = p.y + 0.012; arr[i * 6 + 2] = p.z + dx * w;
-      arr[i * 6 + 3] = p.x + dz * w; arr[i * 6 + 4] = p.y + 0.012; arr[i * 6 + 5] = p.z - dx * w;
-    }
-    m.geometry.setDrawRange(0, Math.max(0, (n - 1) * 6));
-    m.geometry.attributes.position!.needsUpdate = true;
-    m.visible = n > 1;
+    const fill = (m: THREE.Mesh, width: number) => {
+      if (!path || path.length < 3) { m.visible = false; return; }
+      const step = Math.max(1, Math.ceil(path.length / 298));
+      const pts: V3[] = [];
+      for (let i = 0; i < path.length; i += step) pts.push(path[i]!);
+      if (pts[pts.length - 1] !== path[path.length - 1]) pts.push(path[path.length - 1]!);
+      const arr = m.geometry.attributes.position!.array as Float32Array;
+      const n = Math.min(pts.length, 299);
+      for (let i = 0; i < n; i++) {
+        const a = pts[Math.max(0, i - 1)]!, b = pts[Math.min(n - 1, i + 1)]!;
+        let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+        const w = width * (1 - 0.35 * (i / Math.max(1, n - 1)));
+        const p = pts[i]!;
+        arr[i * 6] = p.x - dz * w; arr[i * 6 + 1] = p.y + 0.02; arr[i * 6 + 2] = p.z + dx * w;
+        arr[i * 6 + 3] = p.x + dz * w; arr[i * 6 + 4] = p.y + 0.02; arr[i * 6 + 5] = p.z - dx * w;
+      }
+      m.geometry.setDrawRange(0, Math.max(0, (n - 1) * 6));
+      m.geometry.attributes.position!.needsUpdate = true;
+      m.visible = n > 1;
+    };
+    fill(this.puttEdge, 0.13);
+    fill(this.puttRibbon, 0.062);
   }
   /** impact effects: turf divot + dust, landing puffs, sand explosion, water spray with an expanding ripple, needle shower */
   puff(p: V3, kind: "sand" | "leaves" | "splash" | "grass" | "land"): void {
@@ -1413,14 +1530,17 @@ export class World {
     if (this.camPos.y < gh + 0.6) this.camPos.y = gh + 0.6;
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
-    // ball readable at any distance
+    // ball readable at any distance: a minimum angular size in the air, plus the screen-stable ring
     const d = this.ball.position.distanceTo(this.camera.position);
-    this.flightK += ((this.inFlight ? 1 : 0) - this.flightK) * Math.min(1, dt * 5);
-    const r = Math.max(0.0214, d * (0.0042 + 0.0042 * this.flightK));
+    this.flightK += ((this.inFlight ? 1 : 0) - this.flightK) * Math.min(1, dt * 6);
+    const r = Math.max(0.0214, d * (0.004 + 0.009 * this.flightK));
     this.ball.scale.setScalar(r);
+    (this.ball.material as THREE.MeshPhysicalMaterial).emissiveIntensity = 0.4 + 0.9 * this.flightK;
     this.ballGlow.position.copy(this.ball.position);
-    this.ballGlow.scale.setScalar(r * (2.2 + 1.1 * this.flightK));
-    (this.ballGlow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.14, Math.min(0.28, d / 300)) + 0.2 * this.flightK;
+    this.ballGlow.scale.setScalar(r * (2.1 + 0.8 * this.flightK));
+    (this.ballGlow.material as THREE.MeshBasicMaterial).opacity = 0.16 + 0.28 * this.flightK;
+    this.ballMark.position.copy(this.ball.position);
+    this.ballMark.visible = this.flightK > 0.2;
     const bx = this.ball.position.x, bz = this.ball.position.z;
     const gy = this.course.inBounds(bx, bz) ? this.course.heightAt(bx, bz) : this.ball.position.y - r;
     const air = this.ball.position.y - r - gy;
@@ -1461,6 +1581,11 @@ export class World {
     (this.gridLines.material as THREE.LineBasicMaterial).opacity = this.greenGridVisible * 0.38;
     this.beads.visible = this.gridLines.visible = this.greenGridVisible > 0.01;
     (this.targetRing.material as THREE.MeshBasicMaterial).opacity = 0.6 + Math.sin(this.time * 5) * 0.25;
+    if (this.aimPts.length) this.drawAimArc();
+    if (this.targetRing.visible) {
+      const dist = Math.max(1, this.camera.position.distanceTo(this.targetRing.position));
+      this.targetRing.scale.setScalar(Math.min(this.aimRing, Math.max(1.5, dist * 0.05)));
+    }
     // particles
     for (const p of this.particles) {
       p.life += dt;

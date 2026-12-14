@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import * as THREE from "three";
-import { CLIP_FOR, CLUB_CATS, DEFAULT_META, Golfer, SwingTimeline, TEMPO, clubCategory, clubSweetSpot, layerWeights, parseGolferMeta, thirdPersonCam } from "../src/golfer";
+import { CLIP_FOR, CLUB_CATS, DEFAULT_META, Golfer, SwingTimeline, TEMPO, clubCategory, clubSweetSpot, facePortrait, layerWeights, parseGolferMeta, thirdPersonCam } from "../src/golfer";
 import { ROSTER, availableGolfers, golferById, loadGolferChoice, saveGolferChoice } from "../src/golfers";
 
 const GLB = resolve(__dirname, "../public/models/tanner.glb");
@@ -190,6 +190,17 @@ describe("Golfer (no WebGL)", () => {
     expect(clubCategory("SW")).toBe("wedge"); expect(clubCategory("P")).toBe("putter");
     const c = thirdPersonCam({ x: 0, y: 0, z: 0 }, { x: 0, z: -1 }, "driver", () => 0, 200);
     expect(c.pos.z).toBeGreaterThan(4); expect(c.look.z).toBeLessThan(-20);
+  });
+  it("frames a face from the front and below the brim, not from behind the head", () => {
+    const head = new THREE.Vector3(2, 1.45, -4);
+    const front = new THREE.Vector3(0, 0, 1);
+    const cam = facePortrait(head, front);
+    const toCam = cam.pos.clone().sub(head);
+    expect(toCam.dot(front)).toBeGreaterThan(0.4);
+    expect(cam.pos.y).toBeLessThan(head.y - 0.4);
+    expect(cam.look.distanceTo(head)).toBeLessThan(0.2);
+    expect(toCam.length()).toBeGreaterThan(0.7);
+    expect(toCam.length()).toBeLessThan(1.2);
   });
 });
 
