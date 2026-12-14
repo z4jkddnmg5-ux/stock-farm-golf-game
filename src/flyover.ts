@@ -134,8 +134,18 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
   // start behind the tee, opposite the first stretch of the line, kept on the hole
   const ahead = line.find((p) => Math.hypot(p.x - tee.x, p.z - tee.z) > 20) ?? line[line.length - 1]!;
   let dx = ahead.x - tee.x, dz = ahead.z - tee.z; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
-  let back = FLY.back;
-  while (back > 4 && !inB(tee.x - dx * back, tee.z - dz * back)) back -= 2;
+  // how far back: the farthest spot (on the hole) whose opening view is not filled by tall pines standing right beside the lens
+  const teeG = c.ground(tee.x, tee.z);
+  let back = 4, bestCrowd = Infinity;
+  for (let bk = FLY.back; bk >= 4; bk -= 3) {
+    const sx = tee.x - dx * bk, sz = tee.z - dz * bk;
+    if (!inB(sx, sz)) continue;
+    const camY = Math.max(teeG, c.ground(sx, sz)) + FLY.startAgl;
+    let crowd = 0;
+    for (const t of c.trees) if (Math.hypot(t.x - sx, t.z - sz) < t.r + 20 && t.y0 + t.h > camY - 8) crowd++;
+    if (crowd < bestCrowd) { bestCrowd = crowd; back = bk; }
+    if (crowd === 0) break;
+  }
   line.unshift({ x: tee.x - dx * back, z: tee.z - dz * back });
   // dense, smoothed horizontal line (moving average, window shrinking to 0 at both ends so the start and the pin stay put)
   const raw = resample(line, FLY.step);
