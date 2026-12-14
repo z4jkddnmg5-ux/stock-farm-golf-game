@@ -14,7 +14,8 @@ export const ECAM = {
   fadeOut: 0.35, // s dip to dark at the end
   fadeIn: 0.4, // s up from dark on the restored game camera
   skipFade: 0.22,
-  dist: 4.5, // m the lens sits behind the trailing bird (plus ~4 m to the side)
+  back: 3.0, // m the lens sits behind the trailing bird
+  side: 2.4, // m beside it (toward the inside of their circle)
   minAgl: 3, // m: the lens never comes nearer the ground than this
 } as const;
 
@@ -29,17 +30,64 @@ export class EagleCamLog {
   reset(): void { this.played = false; }
 }
 
-/** the tracking shot: just behind and beside the trailing bird at the pair's altitude, looking along their line as they glide in toward
- *  their golden cottonwood (the tree, the mirror pond and the Bitterroots ahead of them in the frame); the near bird fills ~20 % of the frame */
-export function eagleCamPose(lead: EV3, trail: EV3, yaw: number, center: { x: number; z: number }, ground: (x: number, z: number) => number, t: number): CamPose {
+/**
+ * The tracking shot. Landscape: ~3 m behind and ~2.5 m beside the trailing bird at the pair's altitude, looking along their line, so the near bird
+ * fills ~20-30 % of the frame width and its partner glides ahead in the same frame. Portrait phones (a narrow frame): ~5 m ahead of and just beside the
+ * lead bird, looking back down their line, so the lead fills the frame head-on and its partner follows soft in the background.
+ */
+export function eagleCamPose(lead: EV3, trail: EV3, yaw: number, center: { x: number; z: number }, ground: (x: number, z: number) => number, t: number, portrait = false): CamPose {
   const fx = Math.cos(yaw), fz = Math.sin(yaw);
   let ix = -fz, iz = fx; // toward the inside of their circle
   if (ix * (center.x - trail.x) + iz * (center.z - trail.z) < 0) { ix = -ix; iz = -iz; }
-  const back = ECAM.dist - t * 0.25, side = 4.2 + t * 0.15; // eases in a little closer over the shot
-  const pos = { x: trail.x - fx * back + ix * side, y: (lead.y + trail.y) / 2 + 1.0, z: trail.z - fz * back + iz * side };
+  let pos: EV3, look: EV3;
+  if (!portrait) {
+    const back = ECAM.back - t * 0.12, side = ECAM.side + t * 0.08;
+    pos = { x: trail.x - fx * back + ix * side, y: trail.y + 0.55, z: trail.z - fz * back + iz * side };
+    look = { x: trail.x + fx * 6, y: trail.y - 0.1, z: trail.z + fz * 6 };
+  } else {
+    const ahead = 5.4 - t * 0.12, side = 2.0; // ahead of the lead, a little to the inside, looking back down their line
+    pos = { x: lead.x + fx * ahead + ix * side, y: lead.y + 0.5, z: lead.z + fz * ahead + iz * side };
+    look = { x: lead.x + (trail.x - lead.x) * 0.06, y: lead.y - 0.1 + (trail.y - lead.y) * 0.06, z: lead.z + (trail.z - lead.z) * 0.06 };
+  }
   pos.y = Math.max(pos.y, ground(pos.x, pos.z) + ECAM.minAgl);
-  const look = { x: (lead.x + trail.x) / 2 + fx * 3, y: (lead.y + trail.y) / 2 - 1.2, z: (lead.z + trail.z) / 2 + fz * 3 };
   return { pos, look };
+}
+
+/** where a world point lands in a view (x, y in -1..1 when in frame; null behind the lens) */
+export function project(p: CamPose, q: EV3, fovDeg: number, aspect: number): { x: number; y: number; d: number } | null {
+  let fx = p.look.x - p.pos.x, fy = p.look.y - p.pos.y, fz = p.look.z - p.pos.z; const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+  let rx = -fz, rz = fx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
+  const ux = -rz * fy, uy = fx * rz - fz * rx, uz = rx * fy;
+  const vx = q.x - p.pos.x, vy = q.y - p.pos.y, vz = q.z - p.pos.z;
+  const zc = vx * fx + vy * fy + vz * fz; if (zc <= 0.1) return null;
+  const tv = Math.tan((fovDeg * Math.PI) / 360);
+  return { x: (vx * rx + vz * rz) / (zc * tv * aspect), y: (vx * ux + vy * uy + vz * uz) / (zc * tv), d: Math.hypot(vx, vy, vz) };
+}
+
+export interface ECamPair { centroid(c: number): EV3; yaw(c: number): number; state(i: 0 | 1, c: number): { pos: EV3; mode: string }; soaring(c: number): boolean; birds: readonly { tSoar: number; tLand: number }[] }
+/**
+ * The eagle clock to cut in at: over the soar laps, the 4.6 s shot whose frames keep both birds in shot and the cottonwood either behind the birds
+ * (in the upper / middle frame, > 25 m away) or out of shot, never in the lower foreground.
+ */
+export function pickEagleCamClock(pair: ECamPair, tree: { x: number; y0: number; h: number; z: number }, center: { x: number; z: number }, ground: (x: number, z: number) => number, portrait = false): number {
+  const fov = portrait ? 62 : 50, aspect = portrait ? 0.46 : 16 / 9, b = pair.birds[0]!;
+  const top = { x: tree.x, y: tree.y0 + tree.h * 0.75, z: tree.z };
+  let best = b.tSoar + 3, bs = -Infinity;
+  for (let c = b.tSoar + 3; c < b.tLand - ECAM.track - 4; c += 0.25) {
+    let sc = 0;
+    for (let t = 0; t <= ECAM.track; t += 0.5) {
+      if (!pair.soaring(c + t)) { sc -= 50; continue; }
+      const A = pair.state(0, c + t).pos, B = pair.state(1, c + t).pos, p = eagleCamPose(A, B, pair.yaw(c + t), center, ground, t, portrait);
+      for (const q of [A, B]) { const s = project(p, q, fov, aspect); if (!s || Math.abs(s.x) > 0.85 || Math.abs(s.y) > 0.85) sc -= q === (portrait ? A : B) ? 6 : 2; }
+      const tr = project(p, top, fov, aspect);
+      if (tr && Math.abs(tr.x) < 1.05 && tr.y < 1.05 && tr.y > -1.15) {
+        if (tr.d < 25 || tr.y < -0.35) sc -= 4; // close, or low in the frame: a foreground blob
+        else sc += 1; // behind the birds
+      }
+    }
+    if (sc > bs) { bs = sc; best = c; }
+  }
+  return best;
 }
 
 export type ECamPhase = "out0" | "track" | "out" | "in" | "done";

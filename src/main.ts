@@ -14,7 +14,7 @@ import { ReplayUi } from "./replay-ui";
 import { ClubPicker, bagFor } from "./club-picker";
 import { FlyoverUi } from "./flyover-ui";
 import { FlyoverLog, FlyoverRun, buildFlyPath, flyInputFor, loadFlyoverPref } from "./flyover";
-import { ECAM, EagleCamLog, EagleCamRun, eagleCamPose } from "./eagle-cam";
+import { ECAM, EagleCamLog, EagleCamRun, eagleCamPose, pickEagleCamClock } from "./eagle-cam";
 import { EagleCamUi } from "./eagle-cam-ui";
 import { ReplayClock, StateGuard, freezeRecord, isGreatShot, type ShotRecord } from "./replay";
 import { Golfer, clubCategory, thirdPersonCam, straightOnDir, frameUse } from "./golfer";
@@ -1343,7 +1343,7 @@ function skipFlyover(): void { fly?.run.skip(); }
 // resident bald eagle pair gliding by their cottonwood. It starts only from the aim state and only moves the camera; skip with a tap / Space / Esc;
 // it always cuts back (under the dark layer) to exactly the camera it left. Never during address, a swing or a ball in flight.
 let eagleUi: EagleCamUi | undefined;
-let eagle: { run: EagleCamRun; saved: ReturnType<World["cameraState"]>; moved: boolean } | null = null;
+let eagle: { run: EagleCamRun; saved: ReturnType<World["cameraState"]>; moved: boolean; clock: number } | null = null;
 let eaglePending = false;
 const eagleLog = new EagleCamLog();
 function startEagleCam(): void {
@@ -1354,8 +1354,11 @@ function startEagleCam(): void {
   const site = e.pair.site, top = site.tree.y0 + site.tree.h;
   const tree = { x: site.tree.x, z: site.tree.z, top };
   void tree;
-  const run = new EagleCamRun((t) => eagleCamPose(e.pair.state(0).pos, e.pair.state(1).pos, e.pair.yaw(), site.center, (x, z) => course.inBounds(x, z) ? course.heightAt(x, z) : course.midAt(x, z), t));
-  eagle = { run, saved: world.cameraState(), moved: false };
+  const ground = (x: number, z: number) => course.inBounds(x, z) ? course.heightAt(x, z) : course.midAt(x, z);
+  const portrait = world.camera.aspect < 0.8; // phones held upright: frame the lead bird, its partner soft behind
+  const run = new EagleCamRun((t) => eagleCamPose(e.pair.state(0).pos, e.pair.state(1).pos, e.pair.yaw(), site.center, ground, t, portrait));
+  const clock = pickEagleCamClock(e.pair, site.tree, site.center, ground, portrait);
+  eagle = { run, saved: world.cameraState(), moved: false, clock };
   mode = "eagle";
   eagleUi.show();
   eagleTick(0);
@@ -1367,7 +1370,7 @@ function eagleTick(dt: number): void {
   if (f.cutIn && e) {
     // under the dark layer: the pair is put on its lazy circle just off the tree (they are always somewhere on it), then the lens joins them
     const s = e.pair.site;
-    e.pair.clock = e.pair.clockApproaching({ x: s.tree.x, z: s.tree.z }) - 0.8;
+    e.pair.clock = eagle.clock; void s;
     world.showPreview(null, null, 3); world.showPuttDots(null);
     eagle.moved = true;
   }

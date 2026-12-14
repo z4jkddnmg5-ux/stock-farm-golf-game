@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { Course, SharedTerrain, type HoleData, type SharedData } from "../src/course";
 import { EaglePair, eagleSite } from "../src/eagles";
-import { ECAM, EagleCamLog, EagleCamRun, eagleCamPose, type CamPose } from "../src/eagle-cam";
+import { ECAM, EagleCamLog, EagleCamRun, eagleCamPose, project, pickEagleCamClock, type CamPose } from "../src/eagle-cam";
 
 const load = <T>(p: string) => JSON.parse(readFileSync(new URL("../public/" + p, import.meta.url), "utf8")) as T;
 const manifest = load<{ holes: { data: string }[]; shared: string }>("course-manifest.json");
@@ -67,6 +67,35 @@ describe("eagle cam run", () => {
 
 describe("eagle cam pose on the real hole 8 flight", () => {
   const site = eagleSite(c8)!, pair = new EaglePair(site), b = pair.birds[0];
+  const SPAN = 2.0; // m, a bald eagle's wingspan
+  const gr = (x: number, z: number) => c8.heightAt(x, z);
+  it("portrait phones: the lead bird large, its partner in frame behind it", () => {
+    for (let c = b.tSoar + 2; c < b.tLand - 6; c += 1) {
+      if (!pair.soaring(c) || !pair.soaring(c + ECAM.track)) continue;
+      for (let t = 0; t <= ECAM.track; t += 0.5) {
+        const A = pair.state(0, c + t).pos, B = pair.state(1, c + t).pos, p = eagleCamPose(A, B, pair.yaw(c + t), site.center, gr, t, true);
+        const a = project(p, A, 62, 0.46)!, q = project(p, B, 62, 0.46);
+        expect(Math.abs(a.x)).toBeLessThan(0.5); expect(a.d).toBeGreaterThan(2.5); expect(a.d).toBeLessThan(7);
+        expect(p.pos.y - gr(p.pos.x, p.pos.z)).toBeGreaterThanOrEqual(ECAM.minAgl - 1e-6);
+        if (q) expect(q.d).toBeGreaterThan(a.d);
+        expect(c8.inBounds(p.pos.x, p.pos.z)).toBe(true);
+        for (const tr of site.trees) if (Math.hypot(tr.x - p.pos.x, tr.z - p.pos.z) < tr.r + 1) expect(p.pos.y).toBeGreaterThan(tr.y0 + tr.h + 1);
+      }
+    }
+  });
+  for (const portrait of [false, true]) it((portrait ? "portrait" : "landscape") + ": the chosen cut-in keeps the cottonwood behind the birds or out of shot, never a foreground blob", () => {
+    const c = pickEagleCamClock(pair, site.tree, site.center, gr, portrait), top = { x: site.tree.x, y: site.tree.y0 + site.tree.h * 0.75, z: site.tree.z };
+    let bad = 0, inShot = 0;
+    for (let t = 0; t <= ECAM.track; t += 0.25) {
+      expect(pair.soaring(c + t)).toBe(true);
+      const A = pair.state(0, c + t).pos, B = pair.state(1, c + t).pos, p = eagleCamPose(A, B, pair.yaw(c + t), site.center, gr, t, portrait);
+      const s = project(p, top, portrait ? 62 : 50, portrait ? 0.46 : 16 / 9);
+      if (s && Math.abs(s.x) < 1.05 && s.y > -1.15 && s.y < 1.05) { inShot++; if (s.d < 25 || s.y < -0.35) bad++; }
+      for (const q of [A, B]) { const w = project(p, q, portrait ? 62 : 50, portrait ? 0.46 : 16 / 9); if (q === (portrait ? A : B)) { expect(w).not.toBeNull(); expect(Math.abs(w!.x)).toBeLessThan(0.9); } }
+    }
+    expect(bad).toBeLessThanOrEqual(1);
+    console.log((portrait ? "portrait" : "landscape") + " cut-in", c.toFixed(2), "tree in shot", inShot, "frames");
+  });
   
   it("the cut-in moment has the pair gliding in toward their tree", () => {
     const c = pair.clockApproaching({ x: site.tree.x, z: site.tree.z });
@@ -82,7 +111,7 @@ describe("eagle cam pose on the real hole 8 flight", () => {
         expect(c8.inBounds(p.pos.x, p.pos.z)).toBe(true);
         expect(p.pos.y - c8.heightAt(p.pos.x, p.pos.z)).toBeGreaterThanOrEqual(ECAM.minAgl - 1e-6);
         for (const tr of site.trees) if (Math.hypot(tr.x - p.pos.x, tr.z - p.pos.z) < tr.r + 1) expect(p.pos.y).toBeGreaterThan(tr.y0 + tr.h + 1);
-        const d = Math.hypot(mid.x - p.pos.x, mid.y - p.pos.y, mid.z - p.pos.z); expect(d).toBeLessThan(10); expect(d).toBeGreaterThan(4); // a close-up: the near bird 4-10 m from the lens
+        const d = Math.hypot(mid.x - p.pos.x, mid.y - p.pos.y, mid.z - p.pos.z); const frac = SPAN / (2 * d * Math.tan(25 * Math.PI / 180) * 16 / 9); expect(frac).toBeGreaterThan(0.18); expect(frac).toBeLessThan(0.36); // the near bird ~20-30 % of a landscape frame
         for (let k = 1; k < 10; k++) { const u = k / 10; const x = p.pos.x + (mid.x - p.pos.x) * u, y = p.pos.y + (mid.y - p.pos.y) * u, z = p.pos.z + (mid.z - p.pos.z) * u; expect(y).toBeGreaterThan(c8.heightAt(x, z)); }
         const fx = p.look.x - p.pos.x, fy = p.look.y - p.pos.y, fz = p.look.z - p.pos.z;
         for (const i of [0, 1] as const) { const e = b.position(0) && pair.birds[i].position(pair.tOf(i, c + t)); const ex = e.x - p.pos.x, ey = e.y - p.pos.y, ez = e.z - p.pos.z;
