@@ -39,6 +39,12 @@ A real-time Three.js golf game on all 18 real holes (Front 9 + Back 9, par 72, H
 
 `node scripts/shots.mjs <base> <prefix> m-tee-1,d-putt-5,...` captures quick visual-QA frames.
 
+## Putting (src/putting.ts, src/putt-dots.ts)
+- **Break read:** a dotted line (soft white fading to brass, flat on the lidar green) is the game's own roll at the planned pace along your aim, with the real slopes and cup. Setting in the side bar (Read: Full / Partial / Off, default Partial = the first 65 % of the roll), stored in localStorage as `sf-putt-preview`. While the meter climbs the dots follow it (re-run ~12 times a second), and the ball takes exactly the roll the dots draw for the pace you release at.
+- **Green speed:** Stimp 11 (USGA Stimpmeter test measures 11.0 ft on a level patch); rolling resistance is constant, so the ball breaks late as it slows.
+- **Meter in feet:** the putt meter is linear in feet of flat-green pace; the scale is set per putt (10-100 ft in 5 ft steps) so the caddie's pace sits mid-bar. A Stimp / slope strip under the HUD chips reads uphill / downhill and side slope along the line.
+- **Cup:** Holmes-style capture (dead centre drops up to ~1.6 m/s; an edge hit only if nearly stopped), deterministic lip-outs that bend toward the cup, animated drop with a ring pulse and sound.
+
 ## Shot tracer & instant replay
 - `src/tracer.ts`: one fixed-size screen-space-width ribbon (Line2-style, shader-expanded, near-plane clipped): warm-white core, brass halo, soft tail; full shots only; stays until the next strike. Buffers are allocated once (~58 KB), a point is written per ~0.9 m, nothing allocates per frame and a resting trail uploads nothing.
 - `src/replay.ts` (rules, prefs, `StateGuard`), `src/replay-ui.ts` + `replay.css` (Replay button, tap-to-skip layer, slow-mo chip, Settings sheet). A replay re-runs the real swing + flight + straight-behind camera on the recorded `ShotResult`; the borrowed game state is saved and restored, so strokes, score, lie, ball and golfer cannot change.

@@ -5,7 +5,7 @@ import type { V3 } from "./course";
 
 interface Surface { heightAt(x: number, z: number): number; normalAt(x: number, z: number): V3 }
 const MAX = 160;
-const LIFT = 0.012;
+const LIFT = 0.02;
 const WHITE = new THREE.Color("#fff7e2"), BRASS = new THREE.Color("#e8c77a");
 
 export class PuttDots {
