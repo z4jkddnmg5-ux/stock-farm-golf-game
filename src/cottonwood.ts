@@ -12,10 +12,10 @@ function leafTexture(): THREE.CanvasTexture {
   const x = cv.getContext("2d")!, r = rng(42);
   x.strokeStyle = "rgba(70,52,34,0.9)"; x.lineWidth = 2;
   for (let i = 0; i < 5; i++) { x.beginPath(); x.moveTo(128, 128); x.quadraticCurveTo(128 + (r() - 0.5) * 120, 128 + (r() - 0.5) * 120, 128 + (r() - 0.5) * 220, 128 + (r() - 0.5) * 220); x.stroke(); }
-  for (let i = 0; i < 70; i++) {
-    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 100, px = 128 + Math.cos(a) * d, py = 128 + Math.sin(a) * d, s = 9 + r() * 9, rot = r() * Math.PI * 2;
+  for (let i = 0; i < 52; i++) {
+    const a = r() * Math.PI * 2, d = (0.25 + 0.75 * Math.sqrt(r())) * 104, px = 128 + Math.cos(a) * d, py = 128 + Math.sin(a) * d, s = 9 + r() * 9, rot = r() * Math.PI * 2;
     const k = 0.78 + r() * 0.3, hue = r();
-    const base = hue < 0.55 ? [242, 190, 58] : hue < 0.88 ? [250, 212, 84] : [226, 160, 44];
+    const base = hue < 0.6 ? [255, 246, 222] : hue < 0.85 ? [255, 238, 196] : [236, 214, 170]; // near-white: the per-clump instance colour paints the gold
     x.save(); x.translate(px, py); x.rotate(rot);
     const g = x.createLinearGradient(-s, 0, s, 0);
     g.addColorStop(0, "rgb(" + Math.round(base[0]! * k * 0.82) + "," + Math.round(base[1]! * k * 0.8) + "," + Math.round(base[2]! * k * 0.7) + ")");
@@ -63,11 +63,11 @@ function skeleton(big: boolean, seed: number, h: number): { br: Br[]; clumps: { 
       const el = lvl === 0 ? 0.85 + r() * 0.4 : 0.45 + r() * 0.5;
       const nd = new THREE.Vector3(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)).lerp(d, lvl === 0 ? 0.15 : 0.35).normalize();
       const L = lvl === 0 ? h * (0.42 + r() * 0.2) : len * (0.6 + r() * 0.2);
-      grow(cur.clone(), nd, L, rad * (lvl === 0 ? 0.55 : 0.62), lvl + 1);
+      grow(cur.clone(), nd, L, rad * (lvl === 0 ? 0.6 : 0.62), lvl + 1);
     }
   };
   const lean = new THREE.Vector3((r() - 0.5) * 0.12, 1, (r() - 0.5) * 0.12).normalize();
-  grow(new THREE.Vector3(0, 0, 0), lean, h * (big ? 0.28 : 0.3), big ? 0.36 : 0.16, 0);
+  grow(new THREE.Vector3(0, 0, 0), lean, h * (big ? 0.28 : 0.3), big ? 0.42 : 0.16, 0);
   return { br, clumps };
 }
 
@@ -83,7 +83,7 @@ export function buildDeciduous(trees: DecidTree[], leafK = 1): DecidBuild | null
     const sk = skeleton(t.big, t.seed, t.h), r = rng(Math.floor(t.seed * 977) + 3);
     // fit to the real crown: top at the (drawn) lidar height; isotropic, only squeezed if it spreads past the lidar crown
     let maxY = 0, maxR = 0.01; for (const b of sk.br) { maxY = Math.max(maxY, b.b.y); maxR = Math.max(maxR, Math.hypot(b.b.x, b.b.z)); }
-    const sy = (t.h * 0.9) / maxY, sxz = Math.min(sy, (t.r * 1.15) / maxR), rad = 1;
+    const sy = (t.h * 0.9) / maxY, sxz = Math.min(sy, (t.r * 1.15) / maxR), rad = 1; void r;
     const W = (v: THREE.Vector3) => new THREE.Vector3(t.x + v.x * sxz, t.y0 - 0.2 + v.y * sy, t.z + v.z * sxz);
     const SEG = 7;
     for (const b of sk.br) {
@@ -100,28 +100,40 @@ export function buildDeciduous(trees: DecidTree[], leafK = 1): DecidBuild | null
       }
       for (let i = 0; i < SEG; i++) { const k = base + i, k2 = base + SEG + 1 + i; idx.push(k, k2, k + 1, k + 1, k2, k2 + 1); }
     }
-    // leaf clumps: each a loose mass of cards around a twig spot, gaps between the clumps; the top goes sparse and partly bare
-    for (const cl of sk.clumps) {
-      const w = W(cl.p), hf = (w.y - t.y0) / t.h;
-      if (hf < 0.32) continue;
-      if (t.big && hf > 0.8 && r() < (hf - 0.8) * 3.6) continue;
-      const n = Math.max(3, Math.round((t.big ? 17 : 12) * leafK * (0.7 + r() * 0.7)));
+    // leaf clumps: 25-40 separate masses on the cottonwood (8-14 on the small ones), spread out by farthest-point picking so real sky shows
+    // between them and the grey limbs read through; the top third thins out and goes partly bare (where the eagles perch)
+    const cand = sk.clumps.map((cl) => ({ w: W(cl.p), s: cl.s * sxz * 0.95 })).filter((c) => (c.w.y - t.y0) / t.h >= 0.3);
+    const want = t.big ? 34 : 8 + Math.floor(r() * 6), pick: { w: THREE.Vector3; s: number }[] = [];
+    if (cand.length) pick.push(cand.splice(Math.floor(r() * cand.length), 1)[0]!);
+    while (pick.length < want && cand.length) {
+      let bi = 0, bd = -1;
+      for (let i = 0; i < cand.length; i++) { let d = Infinity; for (const p of pick) d = Math.min(d, p.w.distanceToSquared(cand[i]!.w)); d *= 0.75 + r() * 0.5; if (d > bd) { bd = d; bi = i; } }
+      const c = cand.splice(bi, 1)[0]!, hf = (c.w.y - t.y0) / t.h;
+      if (t.big && hf > 0.78 && r() < (hf - 0.78) * 2.6) continue; // sparse, partly bare top
+      pick.push(c);
+    }
+    const PAL = ["#E8B53A", "#F2C94C", "#EDBF44", "#D9962C", "#F5E08A"].map((h) => new THREE.Color(h)), PW = [0.3, 0.27, 0.16, 0.13, 0.14];
+    for (const cl of pick) {
+      const hf = (cl.w.y - t.y0) / t.h, s0 = Math.min(cl.s, t.big ? 2.1 : 1.4) * (hf > 0.78 ? 0.75 : 1);
+      let u = r(), pi = 0; while (pi < PW.length - 1 && u > PW[pi]!) { u -= PW[pi]!; pi++; }
+      const cc = PAL[pi]!.clone();
+      const n = Math.max(4, Math.round((t.big ? 13 : 9) * leafK * (0.7 + r() * 0.6)));
       for (let k = 0; k < n; k++) {
-        const s = cl.s * (0.8 + r() * 0.6) / Math.sqrt(Math.max(0.55, leafK));
-        const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * cl.s * 0.95;
-        tmp.set(w.x + Math.cos(a) * rr, w.y + (r() - 0.35) * cl.s * 0.8, w.z + Math.sin(a) * rr);
+        const s = s0 * (0.65 + r() * 0.45) / Math.sqrt(Math.max(0.55, leafK));
+        const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * s0 * 0.85;
+        tmp.set(cl.w.x + Math.cos(a) * rr, cl.w.y + (r() - 0.4) * s0 * 0.55, cl.w.z + Math.sin(a) * rr); // a flattish mass, like a real cottonwood spray
         q.setFromEuler(new THREE.Euler(r() * Math.PI, r() * Math.PI * 2, r() * Math.PI));
         leafM.push(new THREE.Matrix4().compose(tmp.clone(), q.clone(), new THREE.Vector3(s, s, s)));
-        const g = 0.95 + r() * 0.2, orange = t.big ? r() * 0.15 : 0.12 + r() * 0.25, shade = 0.88 + 0.12 * hf; // inner / lower leaves a touch darker
-        leafC.push(new THREE.Color(g * shade, g * shade * (0.97 - orange * 0.35), g * shade * (0.85 - orange * 0.4)));
+        const g = (0.9 + r() * 0.16) * (0.86 + 0.14 * hf); // inner / lower leaves a touch darker
+        leafC.push(cc.clone().multiplyScalar(g));
       }
     }
   }
   const bg = new THREE.BufferGeometry();
   bg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); bg.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); bg.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); bg.setIndex(idx);
-  const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), color: "#b5ada2", roughness: 0.95, metalness: 0 });
+  const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), color: "#cfc9c0", roughness: 0.95, metalness: 0 });
   const bark = new THREE.Mesh(bg, barkMat); bark.castShadow = true; bark.receiveShadow = true; group.add(bark);
-  const leafMat = new THREE.MeshLambertMaterial({ map: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, emissive: new THREE.Color("#7a5612") });
+  const leafMat = new THREE.MeshLambertMaterial({ map: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, emissive: new THREE.Color("#3e2a08") });
   const quad = new THREE.PlaneGeometry(1, 1);
   const leaves = new THREE.InstancedMesh(quad, leafMat, leafM.length);
   leafM.forEach((m, i) => { leaves.setMatrixAt(i, m); leaves.setColorAt(i, leafC[i]!); });
