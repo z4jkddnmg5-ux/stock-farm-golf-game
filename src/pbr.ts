@@ -82,6 +82,9 @@ export const TERRAIN_PBR_ALBEDO = [
   " float nMac = texture2D(uGrain, vGW.xz * 0.019).r * 0.6 + texture2D(uGrain, vGW.xz * 0.071 + 0.4).r * 0.4;",
   // dusty grey-tan decomposed-granite soil; keeps the ortho's macro light (tree shade, swales) as a luminance ratio
   " vec3 dusty = mix(vec3(0.088, 0.078, 0.06), vec3(0.122, 0.108, 0.083), nMac) * clamp(nL / 0.08, 0.75, 1.1);",
+  // cured golden bunchgrass / fescue straw over most of it, soil only in the gaps (as in the club drone footage)
+  " float nStraw = smoothstep(0.3, 0.62, texture2D(uGrain, vGW.xz * 0.33 + 0.52).r * 0.6 + nMac * 0.4);",
+  " dusty = mix(dusty, mix(vec3(0.17, 0.132, 0.068), vec3(0.23, 0.18, 0.09), nMac) * clamp(nL / 0.08, 0.8, 1.1), 0.25 + 0.6 * nStraw);",
   // silver-green sagebrush + cured bunchgrass speckle that stays when the 3D shrubs fade out with distance
   " float sg = texture2D(uGrain, vGW.xz * 0.9 + 0.13).r;",
   " dusty = mix(dusty, vec3(0.075, 0.085, 0.07) * (0.8 + sg * 0.5), smoothstep(0.6, 0.76, sg) * 0.6);",
