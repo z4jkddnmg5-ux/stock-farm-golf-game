@@ -16,7 +16,8 @@ export interface Club { id: ClubId; name: string; carryYd: number; launchDeg: nu
 export const YD = 0.9144;
 export const G = 9.81;
 export const CUP_R = 0.054;
-export const CAPTURE_SPEED = 1.55;
+/** Dead-centre capture speed (m/s): a ball rolling faster than this over the middle of the cup skips across it (Holmes 1991 puts it at ~1.6 m/s). */
+export const CAPTURE_SPEED = 1.63;
 export const PUTT_MAX = 5.6; // m/s at 100 % (about 31 m on a Stimp-11 flat green)
 
 const RHO = 1.09; // Hamilton MT sits ~1,250 m up: thinner air
@@ -69,7 +70,8 @@ export const SURF: Record<Surface, SurfaceProps> = {
 export interface Wind { x: number; z: number } // m/s, world frame
 export interface LaunchInput { club: ClubId; power: number; accuracy: number; yaw: number; wind: Wind; lie: Surface }
 export type EventType = "land" | "bounce" | "tree" | "trunk" | "cup" | "lipout" | "water" | "ob" | "rest" | "bunker";
-export interface ShotEvent { t: number; type: EventType; surface?: Surface; p: V3 }
+/** v = ball speed (m/s) at a cup / lip-out event, so the sound and the polish can scale with how hard it was hit */
+export interface ShotEvent { t: number; type: EventType; surface?: Surface; p: V3; v?: number }
 export interface ShotResult {
   path: { t: number; x: number; y: number; z: number }[];
   events: ShotEvent[];
@@ -154,6 +156,7 @@ export function simulateShot(course: CourseLike, start: V3, input: LaunchInput, 
   let lastDry: V3 = { ...start };
   let nextSample = 1 / 60;
   let lipped = 0;
+  let rimLock = false; // after a lip-out the ball must clear the cup edge before it can be caught again
   let apex = 0, descent = 0;
   const wind = input.wind;
 
@@ -161,31 +164,55 @@ export function simulateShot(course: CourseLike, start: V3, input: LaunchInput, 
   const checkCup = (px: number, pz: number): boolean => {
     if (opt.noCup) return false;
     const pin = course.pin;
-    // closest approach of this step's segment to the cup centre
-    const sx = p.x - px, sz = p.z - pz;
-    const l2 = sx * sx + sz * sz;
-    let k = l2 > 0 ? ((pin.x - px) * sx + (pin.z - pz) * sz) / l2 : 0;
-    k = Math.max(0, Math.min(1, k));
-    const cx = px + sx * k, cz = pz + sz * k;
-    const dist = Math.hypot(cx - pin.x, cz - pin.z);
-    if (dist > CUP_R) return false;
     const speed = Math.hypot(v.x, v.y, v.z);
-    const centred = 1 - dist / CUP_R; // dead-centre putts can be hit firmer
-    if (speed < CAPTURE_SPEED + 0.9 * centred && Math.abs(p.y - pin.y) < 0.6) {
-      holed = true;
-      p.x = pin.x; p.z = pin.z; p.y = pin.y - 0.08;
-      events.push({ t, type: "cup", p: { ...p } });
-      return true;
+    if (rimLock) {
+      // a lipped ball that stalls on the rim has nothing left to roll away with: it drops
+      if (Math.hypot(p.x - pin.x, p.z - pin.z) > CUP_R) { rimLock = false; return false; }
+      if (speed > 0.25) return false;
+    } else {
+      // closest approach of this step's segment to the cup centre
+      const sx = p.x - px, sz = p.z - pz;
+      const l2 = sx * sx + sz * sz;
+      let k = l2 > 0 ? ((pin.x - px) * sx + (pin.z - pz) * sz) / l2 : 0;
+      k = Math.max(0, Math.min(1, k));
+      const cx = px + sx * k, cz = pz + sz * k;
+      const dist = Math.hypot(cx - pin.x, cz - pin.z);
+      if (dist > CUP_R) return false;
+      if (Math.abs(p.y - pin.y) >= 0.6) return false;
+      // how far off the middle the ball's line runs (not where this step happens to start): 0 = dead centre, 1 = the very edge
+      const vh = Math.hypot(v.x, v.z) || 1e-6;
+      const b = Math.min(1, Math.abs((pin.x - cx) * (v.z / vh) - (pin.z - cz) * (v.x / vh)) / CUP_R);
+      // Holmes-style capture: dead centre drops up to ~1.6 m/s, an edge hit only if it is nearly stopped
+      if (speed >= CAPTURE_SPEED * (1 - 0.85 * b * b)) {
+        // fast enough that the rim cannot hold it: it skips across (a firm putt over the middle, or anything above ~3.2 m/s), a slower miss clips the lip and bends round it
+        if (speed > 3.2 || lipped >= 3 || b < 0.3) return false; // a firm putt over the middle just rolls across
+        lipped++;
+        rimLock = true;
+        // deflection grows with how close to the edge it was and how slowly it was rolling; it always bends toward the cup centre
+        const turn = (0.12 + 0.55 * b * b) * (1 + 1.2 * Math.max(0, 1 - speed / 1.2));
+        const side = v.x * (pin.z - cz) - v.z * (pin.x - cx) >= 0 ? 1 : -1;
+        const ang = side * Math.min(1.5, turn), c = Math.cos(ang), s = Math.sin(ang);
+        const vx = v.x * c - v.z * s, vz = v.x * s + v.z * c;
+        const keep = 0.86 - 0.2 * b;
+        v.x = vx * keep; v.z = vz * keep;
+        events.push({ t, type: "lipout", p: { ...p }, v: speed });
+        return false;
+      }
     }
-    if (lipped < 2) {
-      lipped++;
-      const ang = (rand() < 0.5 ? -1 : 1) * (0.5 + rand() * 0.6);
-      const c = Math.cos(ang), s = Math.sin(ang);
-      const vx = v.x * c - v.z * s, vz = v.x * s + v.z * c;
-      v.x = vx * 0.62; v.z = vz * 0.62;
-      events.push({ t, type: "lipout", p: { ...p } });
+    holed = true;
+    events.push({ t, type: "cup", p: { ...p }, v: speed });
+    // the ball falls a cup's depth: it carries what is left of its pace toward the middle while gravity takes it down
+    const x0 = p.x, z0 = p.z, y0 = p.y, y1 = pin.y - 0.08, fall = Math.max(0.05, y0 - y1);
+    const tf = Math.sqrt((2 * fall) / G);
+    const n = Math.max(3, Math.ceil(tf * 60));
+    for (let i = 1; i <= n; i++) {
+      const u = i / n;
+      const e = 1 - (1 - Math.min(1, u * 1.6)) ** 2;
+      path.push({ t: t + tf * u, x: x0 + (pin.x - x0) * e, y: y0 - fall * u * u, z: z0 + (pin.z - z0) * e });
     }
-    return false;
+    t += tf;
+    p.x = pin.x; p.z = pin.z; p.y = y1;
+    return true;
   };
 
   while (t < maxT) {
@@ -290,8 +317,8 @@ export function simulateShot(course: CourseLike, start: V3, input: LaunchInput, 
       const fr = mu * G * n.y;
       if (sp < 0.04) {
         const gt = Math.hypot(gx, gy, gz);
-        // grass holds a resting ball on slopes steeper than rolling friction alone would (up to ~8 % on greens)
-        if (gt <= Math.max(fr * 1.6, 0.8)) { v.x = v.y = v.z = 0; rest(surf); break; }
+        // grass holds a resting ball on slopes a little steeper than rolling friction alone would (up to ~6 % on greens)
+        if (gt <= Math.max(fr * 1.2, 0.55)) { v.x = v.y = v.z = 0; rest(surf); break; }
       }
       const inv = sp > 1e-6 ? 1 / sp : 0;
       // grass drag above putting pace: a fast-released full shot loses speed quicker than the Stimp-calibrated rolling friction alone

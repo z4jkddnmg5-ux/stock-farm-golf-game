@@ -105,7 +105,9 @@ describe("green and cup", () => {
     const c: CourseLike = { ...flatCourse, surfaceAt: () => "green", pin: { x: 0, y: 0, z: -3 } };
     const good = simulateShot(c, { x: 0, y: 0, z: 0 }, { club: "P", power: 0.4, accuracy: 0, yaw: 0, wind: calm, lie: "green" });
     expect(good.holed).toBe(true);
-    const edge = simulateShot(c, { x: CUP_R * 0.85, y: 0, z: 0 }, { club: "P", power: 1, accuracy: 0, yaw: 0, wind: calm, lie: "green" });
+    const charged = simulateShot(c, { x: CUP_R * 0.85, y: 0, z: 0 }, { club: "P", power: 1, accuracy: 0, yaw: 0, wind: calm, lie: "green" });
+    expect(charged.holed).toBe(false); // a 5 m/s putt just skips across the cup
+    const edge = simulateShot(c, { x: CUP_R * 0.85, y: 0, z: 0 }, { club: "P", power: 0.5, accuracy: 0, yaw: 0, wind: calm, lie: "green" });
     expect(edge.holed).toBe(false);
     expect(edge.events.some((e) => e.type === "lipout")).toBe(true);
     const short = simulateShot(c, { x: 0, y: 0, z: 0 }, { club: "P", power: 0.15, accuracy: 0, yaw: 0, wind: calm, lie: "green" });
