@@ -306,19 +306,7 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
       const want = { x: cam.x + (wx / wl) * FLY.beatNear, y: cam.y - 2, z: cam.z + (wz / wl) * FLY.beatNear };
       // of the nearby moments of their lap, the one that keeps the pair ~12-26 m off the lens and ahead of it for the most of the beat
       // (gliding along with the camera rather than flashing past head-on)
-      const c0 = c.beat.clockNear(want) - tC;
-      let best = c0, bs = -Infinity;
-      for (let dc = -14; dc <= 14; dc += 0.25) {
-        let sc = 0;
-        for (let t = tC - 1.6; t <= tC + 1.6; t += 0.1) {
-          const p = base(t).pos, e = c.beat.track(c0 + dc + t), ex = e.x - p.x, ey = e.y - Math.max(p.y, e.y + FLY.beatAbove), ez = e.z - p.z, d = Math.hypot(ex, ey, ez); // from the lifted lens
-          const tpx = pin.x - p.x, tpz = pin.z - p.z, fwd = (ex * tpx + ez * tpz) / ((Math.hypot(ex, ez) || 1) * (Math.hypot(tpx, tpz) || 1));
-          if (d > 11 && d < 26 && fwd > 0.35) sc += 1 - Math.abs(d - FLY.beatNear) / 30;
-          if (d < 10) sc -= 3; // never brush past the lens
-        }
-        if (sc > bs + 1e-9) { bs = sc; best = c0 + dc; }
-      }
-      beat = { clock0: best, tC, dur: 3.4 };
+      beat = { clock0: c.beat.clockNear(want) - tC, tC, dur: 3.4 }; // refined below, once the lens (lift + look) is known
     }
     const sample = (t: number): FlyPose => {
       const p = base(t);
@@ -345,6 +333,26 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
       const lh = Math.hypot(look.x - pos.x, look.z - pos.z);
       return { pos, look: { x: look.x, y: Math.max(look.y, pos.y - lh * Math.tan((FLY.beatMaxDown * Math.PI) / 180)), z: look.z } }; // never steeper than ~22 deg down
     };
+    // of the nearby moments of their lap, the one that keeps the pair ~12-24 m off the actual (lifted, blended) lens and near the middle of its frame
+    // through the beat, peaking at the slowest moment of the pass (gliding along with the camera rather than flashing past or away)
+    if (beat && c.beat) {
+      const b = beat, c0 = b.clock0, ca = Math.cos((22 * Math.PI) / 180);
+      let best = c0, bs = -Infinity;
+      for (let dc = -20; dc <= 20; dc += 0.25) {
+        b.clock0 = c0 + dc;
+        let sc = 0;
+        for (let t = b.tC - 1.2; t <= b.tC + 1.2 + 1e-9; t += 0.1) {
+          const f = sample(t), e = c.beat.track(b.clock0 + t);
+          const fx = f.look.x - f.pos.x, fy = f.look.y - f.pos.y, fz = f.look.z - f.pos.z, ex = e.x - f.pos.x, ey = e.y - f.pos.y, ez = e.z - f.pos.z, d = Math.hypot(ex, ey, ez);
+          const cos = (fx * ex + fy * ey + fz * ez) / ((Math.hypot(fx, fy, fz) || 1) * (d || 1));
+          const g = Math.exp(-(((t - b.tC) / 0.9) ** 2));
+          if (cos > ca && d > 12) sc += 1 + g * Math.max(0, 1 - Math.abs(d - FLY.beatNear) / 12);
+          if (d < 11) sc -= 4; // never brush past the lens
+        }
+        if (sc > bs + 1e-9) { bs = sc; best = b.clock0; }
+      }
+      b.clock0 = best;
+    }
     return { flyDur, total: flyDur + FLY.hold + FLY.fadeOut + FLY.fadeIn, xs, ys, zs, gy, ly: ly2, len, camEnd, sample, beat, report: { back, agl0, endD, endLat, endPitch, canopyStart: 0, canopyEnd: 0, pinBelowAxis: ((pinPitch - aimPitch) * 180) / Math.PI, valleyEnd: 0 } };
   };
 
