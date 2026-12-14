@@ -36,7 +36,7 @@ const waitMode = async (m, t = 300000) => {
 };
 const net = []; page.on("response", async (rs) => { try { const b = await rs.body(); net.push([rs.url().replace(base, ""), b.length, Date.now() - t0]); } catch {} });
 const t0 = Date.now();
-await page.goto(base, { waitUntil: "load" });
+await page.goto(base + (process.env.QUERY || ""), { waitUntil: "load" });
 const tLoad = Date.now() - t0;
 await page.waitForFunction(() => window.__golf && (window.__golf.mode === "intro" || window.__golf.mode === "aim"), null, { timeout: 300000 });
 const tPlayable = Date.now() - t0;
@@ -114,10 +114,14 @@ async function measure(name) {
   if (!process.env.NOSHOT) await page.screenshot({ path: shotDir + "/perf-" + tag + "-" + dev + "-" + name + ".png" });
 }
 for (const s of scenes) {
-  if (s === "tee" || s === "flight" || s === "green") {
+  if (s === "tee" || s === "mid" || s === "flight" || s === "green") {
     if ((await G(() => window.__golf.mode)) === "intro") { await G(() => document.getElementById("start").click()); await waitMode("aim"); }
     if ((await G(() => window.__golf.gameMode)) !== "round") { await G(() => window.__golf.resume()); await waitMode("aim"); }
     if (s === "tee") { await G(() => window.__golf.advance(2)); await measure("tee"); }
+    if (s === "mid") {
+      await G(() => { const g = window.__golf; const q = g.findSpot("fairway", 140, 230); if (q) g.placeBall(q.x, q.z); g.advance(2); });
+      await measure("mid");
+    }
     if (s === "flight") {
       await G(() => window.__golf.strike(0.97, 0));
       await G(() => window.__golf.advance(4.5));
