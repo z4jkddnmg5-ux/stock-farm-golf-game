@@ -34,7 +34,7 @@ export class PuttDots {
     };
     // a thin dark under-ring keeps the white readable on sunlit bentgrass; the bright dot sits on top of it
     this.dark = mk("#0d1a11", 0.38, 5, 0);
-    this.light = mk("#ffffff", 0.9, 6, 1);
+    this.light = mk("#ffffff", 0.95, 6, 1);
     this.light.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
     // slight fade with distance along the line: per-instance alpha, strongest at the ball
     const fade = new THREE.InstancedBufferAttribute(new Float32Array(MAX).fill(1), 1);
@@ -75,7 +75,7 @@ export class PuttDots {
     for (let i = 0; i < n; i++) {
       const t = n > 1 ? i / (n - 1) : 0;
       this.col.copy(WHITE).lerp(BRASS, Math.pow(t, 1.4)); ca.setXYZ(i, this.col.r, this.col.g, this.col.b);
-      this.fade.setX(i, 1 - 0.35 * t);
+      this.fade.setX(i, 1 - 0.25 * t);
     }
     ca.needsUpdate = true; this.fade.needsUpdate = true;
     this.layout(null);
@@ -94,7 +94,7 @@ export class PuttDots {
     for (let i = 0; i < n; i++) {
       const d = cam ? cam.distanceTo(this.pos[i]!) : 3;
       const taper = 1 - 0.15 * (n > 1 ? i / (n - 1) : 0);
-      const r = Math.min(0.05, 0.017 + 0.0032 * d) * taper;
+      const r = Math.min(0.064, 0.022 + 0.004 * d) * taper;
       this.q.setFromUnitVectors(this.up, this.nrm[i]!);
       this.m.compose(this.tmp.copy(this.pos[i]!).addScaledVector(this.nrm[i]!, LIFT), this.q, this.s.set(r, r, r));
       this.light.setMatrixAt(i, this.m);
