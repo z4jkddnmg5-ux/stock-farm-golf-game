@@ -24,7 +24,8 @@ describe("flyover path (real hole data)", () => {
         for (const q of [f.pos, f.look]) expect(c.inBounds(q.x, q.z)).toBe(true);
         const g = c.heightAt(f.pos.x, f.pos.z);
         expect(f.pos.y - g).toBeGreaterThanOrEqual(FLY.minAgl - 0.6);
-        for (const tr of inp.trees) if (Math.hypot(tr.x - f.pos.x, tr.z - f.pos.z) < tr.r + 1) expect(f.pos.y).toBeGreaterThan(tr.y0 + tr.h + 1);
+        for (const tr of inp.trees) { const hd = Math.hypot(tr.x - f.pos.x, tr.z - f.pos.z); if (hd < tr.r + 1) expect(f.pos.y).toBeGreaterThan(tr.y0 + tr.h + 1); else if (hd < tr.r + 10) expect(f.pos.y).toBeGreaterThan(tr.y0 + tr.h); } // never among the pines
+        expect(f.pos.y - g).toBeLessThan(75); // a fly-in, not a satellite view
         // sight line to the look point never passes under the terrain
         for (let k = 1; k < 20; k++) { const u = k / 20, x = f.pos.x + (f.look.x - f.pos.x) * u, z = f.pos.z + (f.look.z - f.pos.z) * u, y = f.pos.y + (f.look.y - f.pos.y) * u; expect(y).toBeGreaterThan(c.heightAt(x, z) - 0.5); }
         // the camera looks forward (down the hole), never back at the tee

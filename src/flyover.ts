@@ -30,6 +30,7 @@ export const FLY = {
   endAgl: 15, // m above the green at the end
   minAgl: 9, // never closer than this to the ground
   treeClear: 6, // m above any pine crown the camera passes over (plus its radius + 6 m sideways)
+  treeSide: 16, // m beyond a crown's radius inside which the camera stays above that crown's top
   lookAhead: 78, // m along the line the camera looks
   stopShort: 40, // m short of the pin the camera comes to rest
   hold: 0.55, // s held on the green before the hand-off
@@ -161,8 +162,10 @@ export function buildFlyPath(c: FlyCourseInput): FlyPath {
     const p = pts[i]!; gy[i] = c.ground(p.x, p.z);
     let r = gy[i]! + FLY.minAgl;
     for (const t of c.trees) {
-      if (Math.abs(t.x - p.x) > t.r + 8 || Math.abs(t.z - p.z) > t.r + 8) continue;
-      if (Math.hypot(t.x - p.x, t.z - p.z) < t.r + 6) r = Math.max(r, t.y0 + t.h + FLY.treeClear);
+      if (Math.abs(t.x - p.x) > t.r + FLY.treeSide || Math.abs(t.z - p.z) > t.r + FLY.treeSide) continue;
+      const hd = Math.hypot(t.x - p.x, t.z - p.z);
+      if (hd < t.r + 6) r = Math.max(r, t.y0 + t.h + FLY.treeClear); // over a crown: well clear of it
+      else if (hd < t.r + FLY.treeSide) r = Math.max(r, t.y0 + t.h + 2); // beside one: still above the crowns, never flying among the trunks
     }
     req[i] = r;
   }
