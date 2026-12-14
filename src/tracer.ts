@@ -74,7 +74,7 @@ export class ShotTracer {
   private dirty = true;
   private fade = 110;
   private readonly uni = {
-    uAspect: { value: 1 }, uHalfW: { value: 0.019 }, uHead: { value: 0 }, uFade: { value: 110 }, uNear: { value: 0.3 },
+    uAspect: { value: 1 }, uHalfW: { value: 0.024 }, uHead: { value: 0 }, uFade: { value: 110 }, uNear: { value: 0.3 },
   };
   peakY = -Infinity; peakX = 0; peakZ = 0; startY = 0;
 
@@ -178,7 +178,7 @@ export class ShotTracer {
     u.uAspect.value = camera.aspect; u.uHead.value = total; u.uFade.value = this.fade; u.uNear.value = camera.near;
     // half-width of the whole ribbon (halo included) in clip units = 1.9% of the viewport height: ~8.5 px each side at 900 px tall, tapering along
     // the tail; the bright core is the middle quarter of it
-    u.uHalfW.value = 0.019 * (flying ? 1 : 0.9);
+    u.uHalfW.value = 0.024 * (flying ? 1 : 0.9);
     if (this.dirty) {
       this.pos.needsUpdate = true; this.prev.needsUpdate = true; this.next.needsUpdate = true; this.dist.needsUpdate = true;
       this.dirty = false;

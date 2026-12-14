@@ -158,7 +158,7 @@ async function enterPractice(k: PracticeKind): Promise<void> {
 /** re-tee on the range / put a fresh ball down on the practice green */
 function nextPracticeBall(): void {
   shot = null; strokes = 0; stats = newStats(); onGreenYet = false;
-  world.clearTracer();
+  // the last ball's tracer stays until the next strike (cleared in strike()), on the range too
   world.setFlagPulled(false);
   if (gameMode === "range" && range) {
     ball = { ...range.tee };
@@ -1249,6 +1249,7 @@ function replayIdle(dt: number): void {
   if (replayBtnT > 0) return;
   replayBtnT = 0.15;
   const rec = lastRec;
+  const card = $("shotcard"); replayUi.setAboveCard(!card.classList.contains("hide"), card.offsetHeight);
   replayUi.showButton(!!rec && !rp && (mode === "settle" || mode === "aim" || mode === "done") && camMode === "play" && rec.hole === course.data.hole && rec.gameMode === gameMode && !replayUi.overlayOpen());
 }
 function qaState(): unknown {

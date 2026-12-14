@@ -76,8 +76,11 @@ export class ReplayUi {
     this.slow.classList.toggle("on", this.prefs.slowmo);
     this.slow.setAttribute("aria-pressed", String(this.prefs.slowmo));
   }
-  openSettings(): void { this.sync(); this.settings.classList.remove("hide"); }
-  closeSettings(): void { this.settings.classList.add("hide"); }
+  private introWasOpen = false;
+  openSettings(): void { this.sync(); const intro = document.getElementById("intro"); this.introWasOpen = !!intro && !intro.classList.contains("hide"); intro?.classList.add("hide"); this.settings.classList.remove("hide"); }
+  /** the range shot card sits where the Replay button lives: lift the button above it while the card shows */
+  setAboveCard(on: boolean, h: number): void { this.btn.style.bottom = on ? `calc(${Math.round(h) + 144}px + env(safe-area-inset-bottom, 0px))` : ""; }
+  closeSettings(): void { this.settings.classList.add("hide"); if (this.introWasOpen) document.getElementById("intro")?.classList.remove("hide"); this.introWasOpen = false; }
   get settingsOpen(): boolean { return !this.settings.classList.contains("hide"); }
 
   /** the Replay button: shown only when the game says so and no overlay covers the screen */
