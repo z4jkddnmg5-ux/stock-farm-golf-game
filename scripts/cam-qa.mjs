@@ -77,7 +77,7 @@ for (let i = 0; i < 1500; i++) {
     if (ev.early && !ev.land && s.by - gh < 0.3 && (up ? ev.apex : s.shotT > 2.5)) { ev.land = true; await snap(sc === "putt" ? "5-mid" : "6-landing"); }
     prevBy = s.by;
   }
-  if (s.mode !== "flight" && ev.impact && ev.early) { if (!ev.land) { ev.land = true; } await snap("7-rest"); ev.rest = true; break; }
+  if (s.mode !== "flight" && ev.impact && ev.early) { if (!ev.land) { ev.land = true; } for (let k = 0; k < 27 && (await info()).mode === "settle"; k++) { await adv(); rec.push({ ev: "settle", ...(await info()) }); } await snap("7-rest"); ev.rest = true; break; }
 }
 // let the settle beat play and snapshot the "after" view too
 const res = rec.map((s) => ({ ...s, lat: lat(s), along: along(s), viewErr: viewErr(s) }));
