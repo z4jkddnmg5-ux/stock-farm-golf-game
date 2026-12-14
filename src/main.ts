@@ -8,7 +8,7 @@ import { failLoading, hideLoading, setLoading, showLoading, trackLoading } from 
 import { DynamicResolution } from "./render-quality";
 import { Sfx } from "./audio";
 import { CLUBS, GREEN_STIMP, YD, aimDir, autoSelectClub, clearLipClub, club, recommendPower, simulateShot, yawTo, type ClubId, type CourseLike, type ShotResult } from "./physics";
-import { celebrates, isGir, newStats, scoreName, scoreToPar, type HoleStats } from "./scoring";
+import { celebrates, isPutt, newStats, scoreName, scoreToPar, settleShot, type HoleStats } from "./scoring";
 import { Round, FRONT9, HOLES, NINE_NAME, nineOf, fmtToPar, type Nine } from "./round";
 import { ReplayUi } from "./replay-ui";
 import { FlyoverUi } from "./flyover-ui";
@@ -16,6 +16,8 @@ import { FlyoverLog, FlyoverRun, buildFlyPath, flyInputFor, loadFlyoverPref } fr
 import { ReplayClock, StateGuard, freezeRecord, isGreatShot, type ShotRecord } from "./replay";
 import { Golfer, clubCategory, thirdPersonCam, straightOnDir, frameUse } from "./golfer";
 import { availableGolfers, loadGolferChoice, saveGolferChoice, type GolferDef } from "./golfers";
+import { newRoundId, submitRound, type Submitted } from "./best-rounds";
+import { renderCard } from "./scorecard";
 import { PREVIEW_LABEL, flatRollFt, loadPreviewMode, meterAtPower, meterScaleFt, nextPreviewMode, powerAtMeter, puttPreview, savePreviewMode, slopeRead, slopeText, type PreviewMode, type SlopeRead } from "./putting";
 import { BAND_ORDER, PUTT_BANDS, PuttSession, RangeSession, breakFromPath, cupSpots, mulberry32, puttSpot, rangeTargets, targetFor, type PracticeKind, type PuttBand, type RangeTarget } from "./practice";
 
@@ -337,6 +339,18 @@ async function boot(): Promise<void> {
   (window as unknown as { __golf: unknown }).__golf = { get mode() { return mode; }, get ball() { return ball; }, get strokes() { return strokes; },
     get hole() { return round.current; }, get mulligans() { return round.mulligans; }, get mull() { return [...round.mull]; }, restartNine: (n: Nine) => restartNine(n), restartRound: () => restartRound(), openScorecard: () => openScorecard(false), openPicker: () => openPicker(), get vegCounts() { return world.vegCounts; }, get gameMode() { return gameMode; }, practice: (k: PracticeKind) => enterPractice(k), menu: () => openMenu(), resume: () => resumeRound(), get range() { return range && { balls: range.session.balls, target: range.target, last: range.session.shots[range.session.shots.length - 1] ?? null }; }, get putt() { return putt && { made: putt.session.made, tries: putt.session.tries, band: putt.band, cup: putt.cup, cups: putt.cups.length }; }, setBand: (b: PuttBand) => { if (putt) { putt.band = b; nextPracticeBall(); mode = "aim"; prepareAim(true); } }, get shotT() { return shotT; }, state: qaState, startReplay: () => startReplay(false), skipReplay: () => skipReplay(), get replayActive() { return !!rp; }, get replayRec() { return !!lastRec; }, get replayButton() { return !!replayUi?.buttonShown; }, get replayPrefs() { return replayUi?.prefs; }, get replayChanged() { return replayGuard.changed(); }, get autoReplayIn() { return autoReplayIn; }, sim: (c: ClubId, power: number, y: number, seed: number) => { const r = simulateShot(course, ball, { club: c, power, accuracy: 0, yaw: y, wind: { x: wind.x, z: wind.z }, lie }, { seed }); return { holed: r.holed, endToPin: Math.hypot(course.pin.x - r.final.x, course.pin.z - r.final.z), penalty: !!r.penalty, total: r.total }; }, get strokesNow() { return strokes; }, get recommended() { return recommended; }, get yaw() { return yaw; }, get courseHole() { return course.data.hole; }, get canMulligan() { return round.canMulligan(); }, get totals() { return round.totals(); }, get rows() { return round.rows(); },
     loadHole: (n: number) => loadHole(n), mulligan: () => takeMulligan(), advance(sec: number, until?: string) { for (let t = 0; t < sec; t += 1 / 30) { tick(1 / 30); world.update(1 / 30); if (until && mode === until) break; } }, autoplay: () => autoplay(), finish() { fireImpact(); if (mode === "flight" && shot) shotT = shot.duration; }, golfer: () => golfer, get golferId() { return golferDef.id; }, chooseGolfer: (id: string) => chooseGolfer(id), placeBall(x: number, z: number) { if (gameMode !== "round") return; ball = { x, y: course.heightAt(x, z), z }; shot = null; mode = "aim"; prepareAim(true); }, findSpot(kind: Surface, minD: number, maxD: number) { const p = course.pin; for (let r = minD; r <= maxD; r += 2) for (let k = 0; k < 72; k++) { const t = (k / 72) * Math.PI * 2, x = p.x + Math.sin(t) * r, z = p.z + Math.cos(t) * r; if (course.inBounds(x, z) && course.surfaceAt(x, z) === kind) return { x, z }; } return null; }, get swingPhase() { return golfer.anim.phase; }, strike(p: number, a: number) { if (mode !== "aim") return; meter.power = p; meter.acc = a; strike(); }, setYaw(y: number) { yaw = y; previewDirty = true; aimCamera(); }, get shot() { return shot && { events: shot.events.map((e) => e.type + ":" + (e.surface ?? "") + "@" + e.p.z.toFixed(0)), total: shot.total, carry: shot.carry, apex: shot.apex, ballSpeed: shot.ballSpeed, launchDeg: shot.launchDeg, spinRpm: shot.spinRpm, holed: shot.holed }; }, world, get course() { return course; }, get clubId() { return clubId; }, setClub: (c: ClubId) => { if (mode === "aim") { clubId = c; golfer.setClub(clubCategory(c)); onClubChanged(); } } };
+  // QA-only (vite build --mode qa): seed finished holes into the round and open the card. Not present in the production bundle.
+  if (import.meta.env.MODE === "qa") {
+    Object.assign((window as unknown as { __golf: object }).__golf, {
+      qaFill(list: { hole: number; strokes: number; putts: number; fw: boolean | null; gir: boolean; pen?: number }[]) {
+        const keep = round.current;
+        for (const e of list) { round.startHole(e.hole); round.recordHole({ strokes: e.strokes, putts: e.putts, penalties: e.pen ?? 0, fairwayHit: e.fw, gir: e.gir, longestDriveYd: 0 }); }
+        round.startHole(keep);
+      },
+      qaCard: (final: boolean) => openScorecard(final),
+      qaRound: () => round,
+    });
+  }
 }
 
 function prefetch(n: number): void { if (n >= 1 && n <= HOLES) void holeData(n).catch(() => undefined); }
@@ -396,33 +410,44 @@ function openPicker(): void {
   $("picker").classList.remove("hide");
 }
 
+/** the card on screen is the finished round (its buttons are Play Again / Menu) */
+let cardFinal = false;
+let resultDate: Date | null = null;
+/** The club card: the same overlay mid-round (from the hole picker / hole result) and, final, at the end of the 18 (or the back 9). A finished round is saved to the best-rounds list once. */
 function openScorecard(final = false): void {
-  const rows = round.rows(), t = round.totals();
-  const cell = (r: (typeof rows)[number]) => {
-    if (r.strokes === null) return "<td class='sc'>–</td>";
-    const k = r.toPar! <= -2 ? "eagle" : r.toPar === -1 ? "birdie" : r.toPar === 0 ? "par" : r.toPar === 1 ? "bogey" : "dbl";
-    return "<td class='sc'><span class='" + k + "'>" + r.strokes + "</span></td>";
-  };
-  let html = "<thead><tr><th>Hole</th><th>Par</th><th>Yds</th><th>Score</th><th>±</th><th>Putts</th><th>FW</th><th>GIR</th></tr></thead><tbody>";
-  const sub = (label: string, tt: ReturnType<Round["totals"]>, yds: number, cls: string) =>
-    "<tr class='" + cls + "'><td>" + label + "</td><td>" + tt.par + "</td><td>" + yds + "</td><td class='sc'>" + (tt.played ? tt.strokes : "–") + "</td><td>" + (tt.played ? fmtToPar(tt.toPar) : "") + "</td><td>" + (tt.played ? tt.putts : "") + "</td><td>" + (tt.played ? tt.fairways + "/" + tt.fairwayHoles : "") + "</td><td>" + (tt.played ? tt.gir + "/" + tt.played : "") + "</td></tr>";
-  const ydsOf = (n?: Nine) => manifest.holes.filter((h) => n === undefined || nineOf(h.hole) === n).reduce((a, h) => a + (h.tees[teeId] ?? 0), 0);
-  for (const r of rows) {
-    const yd = manifest.holes[r.hole - 1]!.tees[teeId] ?? "";
-    html += "<tr" + (r.hole === round.current && !final ? " class='cur'" : "") + "><td>" + r.hole + "</td><td>" + r.par + "</td><td>" + yd + "</td>" + cell(r) +
-      "<td>" + (r.toPar === null ? "" : fmtToPar(r.toPar)) + "</td><td>" + (r.putts ?? "") + "</td><td>" + (r.fairwayHit === null ? (r.par === 3 && r.strokes !== null ? "—" : "") : r.fairwayHit ? "✓" : "✗") +
-      "</td><td>" + (r.gir === null ? "" : r.gir ? "✓" : "✗") + "</td></tr>";
-    if (r.hole === FRONT9) html += sub("Out", round.totals(0), ydsOf(0), "sub");
-    if (r.hole === HOLES) html += sub("In", round.totals(1), ydsOf(1), "sub");
+  const scope = round.scope();
+  const t = round.totals(round.nineOnly ?? undefined);
+  let best: Submitted | null = null;
+  if (final) {
+    if (!round.resultId) { round.resultId = newRoundId(); resultDate = new Date(); }
+    resultDate ??= new Date();
+    best = submitRound({ id: round.resultId, date: resultDate.toISOString(), golfer: golferDef.id, tee: teeId, holes: scope.length === HOLES ? 18 : 9,
+      par: t.par, strokes: t.strokes, toPar: t.toPar, mulligans: round.mulligansInRound() });
   }
-  html += "</tbody><tfoot>" + sub("Tot", t, ydsOf(), "tot").replace("<tr class='tot'>", "<tr>") + "</tfoot>";
-  $("sc-table").innerHTML = html;
-  $("sc-title").textContent = final ? (t.toPar < 0 ? "18 Holes · " + fmtToPar(t.toPar) + "!" : "Round Complete") : "Scorecard · 18 Holes";
-  $("sc-sub").textContent = (manifest.course + " · " + (teeId[0]!.toUpperCase() + teeId.slice(1)) + " tees · ") + (t.played === HOLES ? t.strokes + " strokes" : "thru " + t.played) + " · Mulligans F " + round.mull[0] + "/3 · B " + round.mull[1] + "/3";
-  // keep the current hole in view inside the scrolling card
-  requestAnimationFrame(() => { const cur = document.querySelector("#sc-table tr.cur") as HTMLElement | null; if (cur) cur.scrollIntoView({ block: "center" }); });
+  $("sc-body").innerHTML = renderCard({
+    rows: round.rows(), yards: manifest.holes.map((h) => h.tees[teeId] ?? null), scope, final, current: round.current,
+    golfer: golferDef.id, tee: teeId, course: manifest.course + " · " + manifest.place, date: resultDate && final ? resultDate : new Date(),
+    mulligans: round.mulligansInRound(), best, roundId: round.resultId,
+  });
+  $("sc-body").scrollTop = 0;
+  cardFinal = final;
+  $("sc-again").classList.toggle("hide", !final);
   $("sc-close").classList.toggle("hide", final);
+  $("scorecard").dataset.final = String(final);
   $("scorecard").classList.remove("hide");
+}
+/** Play Again: a fresh 18, or the same nine again after a Start Back 9 round */
+function playAgain(): void {
+  $("scorecard").classList.add("hide");
+  cardFinal = false; resultDate = null;
+  if (round.nineOnly !== null) restartNine(round.nineOnly); else restartRound();
+}
+/** Menu from the card. A finished round is already on the best-rounds list, so the menu starts the next round fresh. */
+function cardToMenu(): void {
+  const wasFinal = cardFinal;
+  $("scorecard").classList.add("hide");
+  if (wasFinal) { round.restartRound(); savedRound = null; roundBegun = false; cardFinal = false; resultDate = null; }
+  openMenu();
 }
 
 function takeMulligan(): void {
@@ -875,7 +900,7 @@ function strike(): void {
   shotStart = { ...ball };
   shot = simulateShot(course, ball, { club: clubId, power: meter.power, accuracy: pure ? 0 : meter.acc, yaw, wind: { x: wind.x, z: wind.z }, lie }, { seed: (Math.random() * 1e9) | 0 });
   strokes++; stats.strokes = strokes;
-  if (clubId === "P" && lie === "green") stats.putts++;
+  if (isPutt(lie, clubId)) stats.putts++;
   // Tanner swings down from wherever the meter left his backswing; ball, sound, divot and tracer start on his impact frame
   const c = clubId, l = lie, power = meter.power, acc = meter.acc, at = { ...ball };
   pendingImpact = () => {
@@ -1098,15 +1123,9 @@ function finishShot(r: ShotResult): void {
   } else ball = { ...r.final };
   world.setBall(ball);
   const surf = r.penalty === "ob" ? course.surfaceAt(ball.x, ball.z) : r.finalSurface;
-  if (wasTee) {
-    stats.fairwayHit = !r.penalty && surf === "fairway";
-    if (!r.penalty && (clubId === "D" || clubId === "3W")) stats.longestDriveYd = Math.max(stats.longestDriveYd, Math.round(r.total / YD));
-  }
-  if (!onGreenYet && (surf === "green" || r.holed)) { onGreenYet = true; stats.gir = isGir(strokes, course.data.par); }
+  onGreenYet = settleShot(stats, { par: course.data.par, strokes, wasTee, penalty: r.penalty, surface: surf, holed: r.holed, club: clubId, yards: r.total / YD, onGreenYet });
   if (r.holed) {
     mode = "done";
-    stats.strokes = strokes;
-    if (course.data.par === 3) stats.fairwayHit = null;
     round.recordHole(stats);
     applyHoleUi();
     const cel = celebrates(strokes, course.data.par);
@@ -1334,7 +1353,7 @@ function showComplete(): void {
   if (rp) { completeDeferred = true; return; } // an auto replay of the holing shot is playing: the card waits for it
   if (mode !== "done") return;
   const par = course.data.par;
-  if (course.data.hole === HOLES || round.isComplete()) { openScorecard(round.isComplete()); return; }
+  if (round.isFinished() || course.data.hole === HOLES) { openScorecard(round.isFinished()); return; }
   $("res-sub").textContent = "Hole " + course.data.hole + " · Par " + par;
   const nx = round.nextHole();
   $("next").textContent = nx ? (nx === FRONT9 + 1 ? "Make the Turn · Hole 10" : "Next · Hole " + nx) : "Scorecard";
@@ -1427,9 +1446,10 @@ function bindInput(): void {
   $("start").addEventListener("click", () => {
     sfx.unlock(); $("intro").classList.add("hide");
     if (gameMode !== "round" || savedRound) { void resumeRound(); return; }
+    if (course.data.hole !== round.current) { void loadHole(round.current); return; } // a finished round was cleared from the menu: back to its first hole
     roundBegun = true; resetHole(); mode = "aim"; prepareAim(); maybeFlyover();
   });
-  $("start-back").addEventListener("click", () => { sfx.unlock(); $("intro").classList.add("hide"); if (gameMode === "round" && course.data.hole === FRONT9 + 1 && !savedRound) { roundBegun = true; resetHole(); mode = "aim"; prepareAim(); maybeFlyover(); } else void loadHole(FRONT9 + 1); });
+  $("start-back").addEventListener("click", () => { sfx.unlock(); $("intro").classList.add("hide"); round.beginNine(1); if (gameMode === "round" && course.data.hole === FRONT9 + 1 && !savedRound) { roundBegun = true; resetHole(); mode = "aim"; prepareAim(); maybeFlyover(); } else void loadHole(FRONT9 + 1); });
   $("start-range").addEventListener("click", () => void enterPractice("range"));
   $("start-putting").addEventListener("click", () => void enterPractice("putting"));
   $("btn-home").addEventListener("click", () => { sfx.unlock(); openMenu(); });
@@ -1449,7 +1469,7 @@ function bindInput(): void {
   });
   $("open-about").addEventListener("click", () => $("about").classList.remove("hide"));
   $("about-close").addEventListener("click", () => $("about").classList.add("hide"));
-  $("next").addEventListener("click", () => { sfx.unlock(); const nx = round.nextHole(); if (nx) void loadHole(nx); else { $("complete").classList.add("hide"); openScorecard(round.isComplete()); } });
+  $("next").addEventListener("click", () => { sfx.unlock(); const nx = round.nextHole(); if (nx) void loadHole(nx); else { $("complete").classList.add("hide"); openScorecard(round.isFinished()); } });
   $("replay").addEventListener("click", () => { sfx.unlock(); restartHole(); });
   $("res-card").addEventListener("click", () => { sfx.unlock(); openScorecard(false); });
   $("btn-holes").addEventListener("click", () => { sfx.unlock(); if (gameMode === "round") openPicker(); else openMenu(); });
@@ -1458,7 +1478,8 @@ function bindInput(): void {
   $("picker-close").addEventListener("click", () => $("picker").classList.add("hide"));
   $("picker-card").addEventListener("click", () => { $("picker").classList.add("hide"); openScorecard(false); });
   $("sc-close").addEventListener("click", () => $("scorecard").classList.add("hide"));
-  $("sc-again").addEventListener("click", () => { sfx.unlock(); $("scorecard").classList.add("hide"); restartRound(); });
+  $("sc-again").addEventListener("click", () => { sfx.unlock(); playAgain(); });
+  $("sc-menu").addEventListener("click", () => { sfx.unlock(); cardToMenu(); });
   $("btn-mull").addEventListener("click", () => { sfx.unlock(); takeMulligan(); });
   $("btn-restart").addEventListener("click", () => {
     if (mode === "flight" || mode === "loading" || gameMode !== "round") return;

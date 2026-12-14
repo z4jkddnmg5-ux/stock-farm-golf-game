@@ -155,13 +155,13 @@
   </section>
 
   <section id="scorecard" class="overlay hide">
-    <div class="card sc-card">
-      <div class="crest">SF</div>
-      <h1 id="sc-title">Front 9 Scorecard</h1>
-      <p class="sub" id="sc-sub">Stock Farm Club</p>
-      <div class="sc-wrap"><table id="sc-table" class="sc-table"></table></div>
-      <button id="sc-again" class="cta">Play 18 Again</button>
-      <div class="row2 one"><button id="sc-close" class="ghost">Back to the hole</button></div>
+    <div class="card sc-card" role="dialog" aria-modal="true" aria-labelledby="sc-title">
+      <div id="sc-body" class="sc-scroll"></div>
+      <div class="sc-actions">
+        <button id="sc-again" class="cta hide">Play Again</button>
+        <button id="sc-close" class="cta">Back to the Hole</button>
+        <button id="sc-menu" class="ghost">Menu</button>
+      </div>
     </div>
   </section>
 
