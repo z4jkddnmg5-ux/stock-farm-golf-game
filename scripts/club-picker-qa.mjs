@@ -11,10 +11,9 @@ async function run(tag, W, H, mobile) {
   const tap = async (sel) => { if (mobile) await page.tap(sel); else await page.click(sel); };
   const info = () => page.evaluate(() => ({ mode: window.__golf.mode, club: window.__golf.clubId, open: !document.getElementById("club-picker").classList.contains("hide"), hud: document.getElementById("club-name").textContent + " / " + document.getElementById("club-dist").textContent, rows: [...document.querySelectorAll(".cp-club")].map((b) => b.dataset.club + (b.classList.contains("cur") ? "*" : "") + (b.classList.contains("rec") ? "(rec)" : "")).join(" ") }));
   const shot = async (n) => { await page.waitForTimeout(400); await page.screenshot({ path: out + "/" + tag + "-" + n + ".png" }); log(tag, n, JSON.stringify(await info())); };
-  const load = async (q) => { await page.goto(base + q, { waitUntil: "load" }); await page.waitForFunction(() => window.__golf && window.__golf.mode === "intro", null, { timeout: 180000 }); await page.evaluate(() => window.__golf.world.ready); await page.waitForTimeout(2000); };
+  const load = async (q, want = "intro") => { await page.goto(base + q, { waitUntil: "load" }); await page.waitForFunction((w) => window.__golf && window.__golf.mode === w, want, { timeout: 180000 }); await page.evaluate(() => window.__golf.world.ready); await page.waitForTimeout(2000); };
   // range
-  await load("?practice=range");
-  await tap("#start"); await page.waitForFunction(() => window.__golf.mode === "aim"); await page.waitForTimeout(800);
+  await load("?practice=range", "aim"); await page.waitForFunction(() => window.__golf.mode === "aim"); await page.waitForTimeout(800);
   await tap("#club"); await shot("range-open");
   await tap(".cp-club[data-club='PW']"); await shot("range-after-pick");
   // outside tap closes
@@ -39,8 +38,7 @@ async function run(tag, W, H, mobile) {
   const before = (await info()).club;
   await tap(".cp-club[data-club='3W']"); await shot("tee-after-pick");
   // putting green
-  await load("?practice=putting");
-  await tap("#start"); await page.waitForFunction(() => window.__golf.mode === "aim", null, { timeout: 60000 }); await page.waitForTimeout(800);
+  await load("?practice=putting", "aim"); await page.waitForFunction(() => window.__golf.mode === "aim", null, { timeout: 60000 }); await page.waitForTimeout(800);
   await tap("#club"); await page.waitForTimeout(300); log(tag, "putting-club-tap", JSON.stringify(await info()));
   await page.screenshot({ path: out + "/" + tag + "-putting.png" });
   log(tag, "errors", JSON.stringify(errs));
