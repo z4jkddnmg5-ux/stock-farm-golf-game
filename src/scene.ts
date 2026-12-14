@@ -420,7 +420,7 @@ export class World {
         " float cn = 0.0, ca = 0.5; vec2 q = cp;",
         " for (int i = 0; i < 4; i++) { cn += ca * (sin(q.x * 1.7 + sin(q.y * 0.9)) * 0.5 + 0.5) * (sin(q.y * 2.3 + q.x * 0.4) * 0.5 + 0.5); q = mat2(1.6, 1.2, -1.2, 1.6) * q + 3.1; ca *= 0.5; }",
         " float cir = smoothstep(0.42, 0.78, cn) * smoothstep(0.06, 0.25, d.y) * (1.0 - smoothstep(0.55, 0.95, d.y));",
-        " c = mix(c, vec3(0.95, 0.96, 1.0), cir * 0.4);",
+        " c = mix(c, vec3(0.95, 0.96, 1.0), cir * 0.22);", // a thin high veil, not overcast
         " c = cumulus(d, c);", // fair-weather Montana cumulus over the Bitterroots
         " gl_FragColor = vec4(c, 1.0);",
         " #include <tonemapping_fragment>",

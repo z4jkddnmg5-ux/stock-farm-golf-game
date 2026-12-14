@@ -4,7 +4,7 @@
 // above, warm sun-side horizon fill and earthy ground bounce from below instead of a flat hemisphere tint.
 import * as THREE from "three";
 
-/** fair-weather cumulus field (GLSL; needs d = view direction, c = sky colour, ATM_SUN). Lit tops, grey flat bases. */
+/** sparse fair-weather cumulus (a few puffs in a clear sky) (GLSL; needs d = view direction, c = sky colour, ATM_SUN). Lit tops, grey flat bases. */
 export const CUMULUS_GLSL = [
   "float cuH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }",
   "float cuN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);",
@@ -14,7 +14,9 @@ export const CUMULUS_GLSL = [
   " if (d.y < 0.012) return c;",
   " vec2 p = d.xz / (d.y + 0.07) * 1.15 + vec2(3.7, 1.9);",
   " float base = cuF(p * 0.55);",
-  " float cov = smoothstep(0.56, 0.68, base + cuF(p * 1.9 + 4.0) * 0.28 - 0.1);", // crisp billow edges, clear blue gaps
+  " float cov = smoothstep(0.64, 0.73, base + cuF(p * 1.9 + 4.0) * 0.28 - 0.1);", // crisp billow edges
+  // clear Montana day: only a few scattered fair-weather puffs (a low-frequency mask keeps most of the sky open blue)
+  " cov *= smoothstep(0.5, 0.64, cuF(p * 0.16 + vec2(11.3, 4.1)));",
   // cauliflower billows: brighter toward the sun-facing side, flat grey-blue undersides
   " vec2 sxz = normalize(ATM_SUN.xz);",
   " float lit = clamp(0.5 + (cuF(p * 0.55 - sxz * 0.12) - base) * -6.0, 0.0, 1.0);",
@@ -23,7 +25,7 @@ export const CUMULUS_GLSL = [
   " vec3 cc = mix(under, top, clamp(lit * 0.75 + (1.0 - dens) * 0.45, 0.0, 1.0));",
   " cc += vec3(1.0, 0.92, 0.75) * pow(max(dot(d, ATM_SUN), 0.0), 12.0) * (1.0 - dens) * 0.9;", // silver lining
   " float hz = smoothstep(0.012, 0.12, d.y) * (1.0 - smoothstep(0.62, 0.95, d.y) * 0.6);",
-  " return mix(c, cc, cov * hz * 0.94);",
+  " return mix(c, cc, cov * hz * 0.9);",
   "}",
 ].join("\n");
 

@@ -10,7 +10,7 @@ const lin = (hex: string) => { const c = new THREE.Color(hex); return "vec3(" + 
 /** GLSL (linear colours): horizon haze for a view direction, and the full sky. */
 export const ATMOS_GLSL = [
   "const vec3 ATM_SUN = " + v(SUN_DIR) + ";",
-  "const vec3 ATM_HAZE = " + lin("#b4b9d0") + ";",
+  "const vec3 ATM_HAZE = " + lin("#b6c4da") + ";", // clean, dry Montana horizon (pale blue, not grey overcast)
   "const vec3 ATM_SUNHAZE = " + lin("#f4e0bd") + ";",
   "const vec3 ATM_BELT = " + lin("#d9b9c4") + ";",
   "const vec3 ATM_ZENITH = " + lin("#1f56ab") + ";",
@@ -29,7 +29,7 @@ export const ATMOS_GLSL = [
   " float t = clamp(y, 0.0, 1.0);",
   " vec3 c = mix(hz, ATM_MID, smoothstep(0.0, 0.16, t));", // clear, dry Montana air: the blue comes down close to the ridgelines
   " c = mix(c, ATM_ZENITH, smoothstep(0.12, 0.85, t));",
-  " c += (ATM_BELT - hz) * anti * exp(-abs(y - 0.07) * 18.0) * 0.45;",
+  " c += (ATM_BELT - hz) * anti * exp(-abs(y - 0.07) * 18.0) * 0.25;",
   " c += ATM_SUNCOL * (pow(s, 1400.0) * 30.0 + pow(s, 60.0) * 0.7 + pow(s, 7.0) * 0.28);",
   " c = mix(c, hz * 0.92, smoothstep(0.0, -0.12, y));",
   " return c;",
