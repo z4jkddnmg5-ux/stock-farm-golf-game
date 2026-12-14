@@ -44,10 +44,12 @@ function hash2(x: number, y: number): number {
   const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
   return s - Math.floor(s);
 }
-function vnoise(x: number, y: number): number {
+/** Value noise. With a period (lattice cells) the lattice wraps, so a texture baked over exactly one period tiles with no seam. */
+function vnoise(x: number, y: number, period = 0): number {
   const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
   const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
+  const w = (n: number) => (period > 0 ? ((n % period) + period) % period : n);
+  const a = hash2(w(xi), w(yi)), b = hash2(w(xi + 1), w(yi)), c = hash2(w(xi), w(yi + 1)), d = hash2(w(xi + 1), w(yi + 1));
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
@@ -451,7 +453,8 @@ export class World {
       const x = cv.getContext("2d")!; const img = x.createImageData(N, N);
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
         // tileable value noise + short vertical blade streaks
-        const n = (vnoise((i / N) * 16, (j / N) * 16) * 0.5 + vnoise(((i % N) / N) * 48, ((j % N) / N) * 48) * 0.3) ;
+        // lattice periods 16 / 48 = exactly one texture repeat, so the grain tiles seamlessly (a seam here showed up as a dark/light band every ~50 m at the macro-moisture scale)
+        const n = (vnoise((i / N) * 16, (j / N) * 16, 16) * 0.5 + vnoise((i / N) * 48, (j / N) * 48, 48) * 0.3);
         const blade = hash2(i, Math.floor(j / 3)) * 0.35;
         const v = Math.max(0, Math.min(255, (n + blade) * 255 * 0.85 + 20));
         const o = (j * N + i) * 4; img.data[o] = img.data[o + 1] = img.data[o + 2] = v; img.data[o + 3] = 255;
