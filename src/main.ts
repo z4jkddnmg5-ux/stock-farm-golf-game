@@ -113,6 +113,7 @@ function saveRound(): void {
   savedRound = { hole: course.data.hole, ball: { ...ball }, strokes, stats: JSON.parse(JSON.stringify(stats)) as HoleStats, lie, onGreenYet, mode: mode === "settle" ? "aim" : mode, clubId, yaw };
 }
 async function enterPractice(k: PracticeKind): Promise<void> {
+  lastRec = null; autoReplayIn = -1;
   if (mode === "flight" || mode === "swing") return;
   sfx.unlock();
   if (gameMode === k && mode !== "intro" && mode !== "loading") { hideOverlays(); return; }
@@ -120,7 +121,6 @@ async function enterPractice(k: PracticeKind): Promise<void> {
   if (gameMode !== k) {
     const ok = await swapCourse(practiceData(k), k === "range" ? "the Driving Range" : "the Putting Green");
     if (!ok) return;
-  lastRec = null; autoReplayIn = -1;
     gameMode = k;
     if (k === "range") {
       const rd = (course.data as HoleData & { range: RangeData }).range;
@@ -407,6 +407,7 @@ function takeMulligan(): void {
   if (!(mode === "aim" || mode === "settle") || gameMode !== "round") return;
   const s = round.mulligan();
   if (!s) return;
+  lastRec = null; autoReplayIn = -1;
   ball = { ...s.ball }; strokes = s.strokes; stats = s.stats; onGreenYet = s.onGreenYet;
   shot = null;
   world.clearTracer();
@@ -414,7 +415,6 @@ function takeMulligan(): void {
   prepareAim(true);
   clubId = s.clubId as ClubId; yaw = s.yaw;
   lie = s.lie as Surface;
-  lastRec = null; autoReplayIn = -1;
   world.setGreenGrid(clubId === "P");
   previewDirty = true;
   aimCamera(true);
@@ -474,6 +474,7 @@ function introCamera(): void {
 }
 
 function resetHole(): void {
+  lastRec = null; autoReplayIn = -1;
   ball = course.teePos(teeId);
   strokes = 0; stats = newStats(); onGreenYet = false; shot = null;
   lie = "tee";
@@ -481,7 +482,6 @@ function resetHole(): void {
   world.setFlagPulled(false);
   $("complete").classList.add("hide");
   clubId = "D"; yaw = yawTo(ball, course.pin);
-  lastRec = null; autoReplayIn = -1;
   placeGolfer();
 }
 
@@ -813,6 +813,7 @@ function swingTap(): void {
   }
 }
 function strike(): void {
+  lastRec = null; autoReplayIn = -1; replayUi?.showButton(false);
   if (gameMode === "round") round.snapshot({ ball: { ...ball }, strokes, lie, stats, onGreenYet, yaw, clubId });
   const pure = Math.abs(meter.acc) < 0.13;
   meter.phase = 3;
@@ -852,10 +853,10 @@ function samplePath(r: ShotResult, t: number): V3 {
 
 function fireImpact(): void {
   if (!pendingImpact) return;
-  lastRec = null; autoReplayIn = -1; replayUi?.showButton(false);
   const f = pendingImpact; pendingImpact = null; impactDelay = 0; f();
 }
 function tick(dt: number): void {
+  if (rp) { const real = dt; dt = rp.clock.step(dt); replayStep(real); } else replayIdle(dt);
   // Tanner: backswing tracks the power meter; the downswing reaches the ball on its own tempo
   if (mode === "swing" && meter.phase === 1) golfer.anim.setBackswing(meter.value);
   if (golfer.update(dt)) fireImpact();
@@ -896,7 +897,6 @@ function camGround(cx: number, cz: number, fallback: number): number { return co
 /** Camera for a full shot in the air: directly behind the ball on the target line (no lateral offset), raised, looking down the line. */
 function flightCamAt(p: V3, o: V3, fc: FlightCam): THREE.Vector3 {
   const dl = aimDir(yaw);
-  if (rp) { const real = dt; dt = rp.clock.step(dt); replayStep(real); } else replayIdle(dt);
   const carry = shot ? shot.carry : 100;
   const ad = (p.x - o.x) * dl.x + (p.z - o.z) * dl.z;
   const back = Math.min(52, Math.max(22, 16 + carry * 0.14)) * fc.back + chaseExtra;
@@ -1026,6 +1026,7 @@ function flightTick(dt: number): void {
 function finishShot(r: ShotResult): void {
   world.inFlight = false;
   fireImpact();
+  recordShot(r);
   if (gameMode !== "round") { finishPractice(r); return; }
   const wasTee = strokes === 1;
   if (r.penalty) {
@@ -1104,52 +1105,6 @@ function finishPractice(r: ShotResult): void {
   updateHud();
 }
 
-function showComplete(): void {
-  if (mode !== "done") return;
-  const par = course.data.par;
-  if (course.data.hole === HOLES || round.isComplete()) { openScorecard(round.isComplete()); return; }
-  $("res-sub").textContent = "Hole " + course.data.hole + " · Par " + par;
-  const nx = round.nextHole();
-  $("next").textContent = nx ? (nx === FRONT9 + 1 ? "Make the Turn · Hole 10" : "Next · Hole " + nx) : "Scorecard";
-  $("res-name").textContent = scoreName(strokes, par);
-  $("res-strokes").textContent = strokes + (strokes === 1 ? " stroke" : " strokes") + " · " + scoreToPar(strokes, par);
-  $("st-fw").textContent = stats.fairwayHit === null ? "—" : stats.fairwayHit ? "✓" : "✗";
-  $("st-gir").textContent = stats.gir ? "✓" : "✗";
-  $("st-putts").textContent = String(stats.putts);
-  $("st-drive").textContent = stats.longestDriveYd ? stats.longestDriveYd + " yds" : "—";
-  $("complete").dataset.cel = celebrates(strokes, par);
-  $("complete").classList.remove("hide");
-}
-
-// ---------------- input ----------------
-function nudge(rad: number): void {
-  if (mode !== "aim") return;
-  yaw += rad; previewDirty = true;
-  if (camMode === "play") aimCamera();
-  updateHud();
-}
-function cycleClub(dir = 1): void {
-  if (mode !== "aim" || gameMode === "putting") return;
-  const list = CLUBS.filter((c) => (c.id !== "D" || lie === "tee") && (c.id !== "P" || gameMode === "round"));
-  const i = list.findIndex((c) => c.id === clubId);
-  clubId = list[(i + dir + list.length) % list.length]!.id;
-  sfx.tick();
-  onClubChanged();
-}
-function onClubChanged(): void {
-  world.setFlagPulled(false);
-  if (gameMode === "range" && range && !range.manual) { range.target = targetFor(range.targets, club(clubId).carryYd); setPin(range.target, true); yaw = yawTo(ball, course.pin); }
-  golfer.setClub(clubCategory(clubId));
-  previewDirty = true;
-  aimCamera();
-  updateHud();
-}
-/** practice: the Green button picks the next range target / practice cup */
-function nextTarget(): void {
-  if (mode !== "aim") return;
-  if (gameMode === "range" && range) {
-    const i = range.targets.indexOf(range.target);
-    range.target = range.targets[(i + 1) % range.targets.length]!; range.manual = true;
 // ---------------- instant replay ----------------
 // A replay borrows the real flight machinery (golfer swing -> ball launch -> chase camera -> landing view) on the recorded trajectory. The pieces of game
 // state it borrows are saved by the StateGuard and put back when it ends, so strokes, score, lie, ball and golfer position cannot change.
@@ -1247,8 +1202,54 @@ function qaState(): unknown {
     golfer: [g.x, g.y, g.z, golfer.rotation.y, golfer.cat], ballMesh: world.ball.position.toArray(), pinFlag: course.pin.x + "," + course.pin.z, mull: round.mulligans };
 }
 
-    setPin(range.target, true); yaw = yawTo(ball, course.pin);
+function showComplete(): void {
   if (rp) { completeDeferred = true; return; } // an auto replay of the holing shot is playing: the card waits for it
+  if (mode !== "done") return;
+  const par = course.data.par;
+  if (course.data.hole === HOLES || round.isComplete()) { openScorecard(round.isComplete()); return; }
+  $("res-sub").textContent = "Hole " + course.data.hole + " · Par " + par;
+  const nx = round.nextHole();
+  $("next").textContent = nx ? (nx === FRONT9 + 1 ? "Make the Turn · Hole 10" : "Next · Hole " + nx) : "Scorecard";
+  $("res-name").textContent = scoreName(strokes, par);
+  $("res-strokes").textContent = strokes + (strokes === 1 ? " stroke" : " strokes") + " · " + scoreToPar(strokes, par);
+  $("st-fw").textContent = stats.fairwayHit === null ? "—" : stats.fairwayHit ? "✓" : "✗";
+  $("st-gir").textContent = stats.gir ? "✓" : "✗";
+  $("st-putts").textContent = String(stats.putts);
+  $("st-drive").textContent = stats.longestDriveYd ? stats.longestDriveYd + " yds" : "—";
+  $("complete").dataset.cel = celebrates(strokes, par);
+  $("complete").classList.remove("hide");
+}
+
+// ---------------- input ----------------
+function nudge(rad: number): void {
+  if (mode !== "aim") return;
+  yaw += rad; previewDirty = true;
+  if (camMode === "play") aimCamera();
+  updateHud();
+}
+function cycleClub(dir = 1): void {
+  if (mode !== "aim" || gameMode === "putting") return;
+  const list = CLUBS.filter((c) => (c.id !== "D" || lie === "tee") && (c.id !== "P" || gameMode === "round"));
+  const i = list.findIndex((c) => c.id === clubId);
+  clubId = list[(i + dir + list.length) % list.length]!.id;
+  sfx.tick();
+  onClubChanged();
+}
+function onClubChanged(): void {
+  world.setFlagPulled(false);
+  if (gameMode === "range" && range && !range.manual) { range.target = targetFor(range.targets, club(clubId).carryYd); setPin(range.target, true); yaw = yawTo(ball, course.pin); }
+  golfer.setClub(clubCategory(clubId));
+  previewDirty = true;
+  aimCamera();
+  updateHud();
+}
+/** practice: the Green button picks the next range target / practice cup */
+function nextTarget(): void {
+  if (mode !== "aim") return;
+  if (gameMode === "range" && range) {
+    const i = range.targets.indexOf(range.target);
+    range.target = range.targets[(i + 1) % range.targets.length]!; range.manual = true;
+    setPin(range.target, true); yaw = yawTo(ball, course.pin);
     toast(range.target.label, range.target.yd + " yds");
   } else if (gameMode === "putting" && putt && putt.cups.length) {
     putt.cup = (putt.cup + 1) % putt.cups.length;
@@ -1267,6 +1268,7 @@ function setCam(m: CamMode): void {
 }
 function bindInput(): void {
   const canvas = $("game");
+  replayUi = new ReplayUi({ onReplay: () => { sfx.unlock(); startReplay(false); }, onSkip: skipReplay });
   let dragX: number | null = null;
   canvas.addEventListener("pointerdown", (e) => { sfx.unlock(); dragX = e.clientX; if (mode === "flight") fast = true; });
   window.addEventListener("pointermove", (e) => {
@@ -1313,7 +1315,6 @@ function bindInput(): void {
   $("about-close").addEventListener("click", () => $("about").classList.add("hide"));
   $("next").addEventListener("click", () => { sfx.unlock(); const nx = round.nextHole(); if (nx) void loadHole(nx); else { $("complete").classList.add("hide"); openScorecard(round.isComplete()); } });
   $("replay").addEventListener("click", () => { sfx.unlock(); restartHole(); });
-  replayUi = new ReplayUi({ onReplay: () => { sfx.unlock(); startReplay(false); }, onSkip: skipReplay });
   $("res-card").addEventListener("click", () => { sfx.unlock(); openScorecard(false); });
   $("btn-holes").addEventListener("click", () => { sfx.unlock(); if (gameMode === "round") openPicker(); else openMenu(); });
   $("btn-holes2").addEventListener("click", () => { sfx.unlock(); openPicker(); });
