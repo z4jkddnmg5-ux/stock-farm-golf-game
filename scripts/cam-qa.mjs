@@ -38,7 +38,7 @@ await G(() => window.__golf.world.ready);
 await page.waitForTimeout(3500);
 // from here on the page loop only runs when we say so
 await G(() => {
-  window.__manual = true; window.__now = performance.now(); window.__anom = [];
+  window.__manual = true; window.__now = performance.now() + 120000; // stay ahead of the real rAF clock so the loop dt is never negative window.__anom = [];
   const w = window.__golf.world, u = w.update.bind(w), sc = w.setCamera.bind(w);
   w.update = (dt) => { if (!(dt >= 0 && dt < 0.2)) window.__anom.push("update dt=" + dt); u(dt); const c = w.camera.position; if (!(Math.abs(c.x) < 1e5 && Math.abs(c.y) < 1e4 && Math.abs(c.z) < 1e5)) window.__anom.push("cam pos " + [c.x, c.y, c.z].join(",") + " dt=" + dt + " mode=" + window.__golf.mode); };
   w.setCamera = (p, l, snap, sp) => { if (![p.x, p.y, p.z, l.x, l.y, l.z].every((v) => Math.abs(v) < 1e5)) window.__anom.push("setCamera bad " + [p.x, p.y, p.z, l.x, l.y, l.z].join(",")); sc(p, l, snap, sp); };
