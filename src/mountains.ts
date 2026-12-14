@@ -10,6 +10,8 @@ export interface MountainMeta {
   z0: number; centre: [number, number]; bin: string;
   near: { n: number; radii: number[] }; far: { n: number; radii: number[] };
   texNear: { path: string; half: number }; texFar: { path: string; half: number; mobile?: string };
+  /** optional ~1.8 m/px valley-floor ortho for the 1-4 km band (scripts/build-valley.py) */
+  texValley?: { path: string; half: number; mobile?: string };
 }
 export interface HoleFrame { teeEN: [number, number]; fwd: [number, number]; zTee: number }
 
@@ -27,6 +29,7 @@ const VERT = [
 const FRAG = [
   ATMOS_GLSL,
   "uniform sampler2D tNear; uniform sampler2D tFar; uniform float uNearHalf; uniform float uFarHalf;",
+  "uniform sampler2D tValley; uniform float uValleyHalf;",
   "uniform vec3 uSun; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform vec3 uGndCol; uniform float uZ0; uniform float uSnow;",
   "uniform float uHazeK; uniform float uHazeMax;",
   "varying vec3 vLocal; varying vec3 vWorld; varying vec3 vN;",
@@ -39,6 +42,9 @@ const FRAG = [
   " vec3 aF = texture2D(tFar, en / (2.0 * uFarHalf) + 0.5, -0.6).rgb;",
   " float wn = 1.0 - smoothstep(uNearHalf * 0.82, uNearHalf * 0.97, max(abs(en.x), abs(en.y)));",
   " vec3 alb = mix(aF, aN, wn);",
+  // valley floor: the ~1.8 m NAIP ortho replaces the 8 m one out to ~3.4 km (field edges, ditches, farm roads stay sharp)
+  " float wv = 0.0;",
+  " if (uValleyHalf > 0.0) { wv = 1.0 - smoothstep(uValleyHalf * 0.78, uValleyHalf * 0.96, max(abs(en.x), abs(en.y))); alb = mix(alb, texture2D(tValley, en / (2.0 * uValleyHalf) + 0.5, -0.4).rgb, wv); }",
   // crisp read: a touch more saturation + contrast on the photo (dark timber stays dark, granite stays bright)
   " float l0 = dot(alb, vec3(0.3, 0.55, 0.15));",
   " alb = max(mix(vec3(l0), alb, 1.15), 0.0);",
@@ -47,7 +53,7 @@ const FRAG = [
   " vec3 vd = vWorld - cameraPosition;",
   " float dd = length(vd);",
   " float det = mn(en * 0.11) * 0.5 + mn(en * 0.37) * 0.3 + mn(en * 1.3) * 0.2;",
-  " alb *= mix(1.0, 0.84 + det * 0.32, 1.0 - smoothstep(1500.0, 5000.0, dd));",
+  " alb *= mix(1.0, 0.84 + det * 0.32, (1.0 - smoothstep(1500.0, 5000.0, dd)) * (1.0 - wv * 0.75));",
   " vec3 n = normalize(vN);",
   // snow on the high Bitterroot granite: real height above sea level (curvature added back), patchy, only where it can lie
   " float asl = vLocal.y + uZ0 + r * r / (2.0 * 6371000.0) * 0.87;",
@@ -152,13 +158,16 @@ export class Mountains {
         this.meta = meta;
         const h = new Int16Array(buf);
         const farPath = budget.mtnFarSmallTex && meta.texFar.mobile ? meta.texFar.mobile : meta.texFar.path;
-        this.texPaths = [meta.texNear.path, farPath];
+        const valPath = meta.texValley ? (budget.mtnFarSmallTex && meta.texValley.mobile ? meta.texValley.mobile : meta.texValley.path) : null;
+        this.texPaths = [meta.texNear.path, farPath, ...(valPath ? [valPath] : [])];
         const tN = onTex(meta.texNear.path), tF = onTex(farPath);
-        for (const t of [tN, tF]) { t.anisotropy = budget.anisotropy; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; }
+        const tV = valPath ? onTex(valPath) : null;
+        for (const t of tV ? [tN, tF, tV] : [tN, tF]) { t.anisotropy = budget.anisotropy; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; }
         this.mat = new THREE.ShaderMaterial({
           vertexShader: VERT, fragmentShader: FRAG, fog: false, depthTest: false, depthWrite: false,
           uniforms: {
             tNear: { value: tN }, tFar: { value: tF }, uNearHalf: { value: meta.texNear.half }, uFarHalf: { value: meta.texFar.half },
+            tValley: { value: tV ?? tN }, uValleyHalf: { value: tV && meta.texValley ? meta.texValley.half : 0 },
             uSun: { value: SUN_DIR.clone() }, uSunCol: { value: new THREE.Color("#ffeed4").multiplyScalar(0.88) },
             uSkyCol: { value: new THREE.Color("#c4d8f6").multiplyScalar(0.36) }, uGndCol: { value: new THREE.Color("#6b5d40").multiplyScalar(0.25) },
             uZ0: { value: meta.z0 }, uSnow: { value: 2720 }, uCurv: { value: 0 },

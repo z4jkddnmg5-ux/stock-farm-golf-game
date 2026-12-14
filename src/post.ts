@@ -13,21 +13,23 @@ import type { RenderQuality } from "./render-quality";
 
 export const GRADE_SHADER = {
   name: "StockFarmGrade",
-  uniforms: { tDiffuse: { value: null as THREE.Texture | null }, uAspect: { value: 1 }, uVignette: { value: 0.2 } },
+  uniforms: { tDiffuse: { value: null as THREE.Texture | null }, uAspect: { value: 1 }, uVignette: { value: 0.2 }, uTexel: { value: new THREE.Vector2(1, 1) }, uSharp: { value: 0 } },
   vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
   fragmentShader: [
-    "uniform sampler2D tDiffuse; uniform float uAspect; uniform float uVignette; varying vec2 vUv;",
+    "uniform sampler2D tDiffuse; uniform float uAspect; uniform float uVignette; uniform vec2 uTexel; uniform float uSharp; varying vec2 vUv;",
     "float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }",
     "void main(){",
     " vec3 c = texture2D(tDiffuse, vUv).rgb;",
+    // light unsharp mask (desktop tier only): the crisp, detailed read of the VR flyovers' ffmpeg finish
+    " if (uSharp > 0.0) { vec3 bl = texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.0)).rgb + texture2D(tDiffuse, vUv - vec2(uTexel.x, 0.0)).rgb + texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb + texture2D(tDiffuse, vUv - vec2(0.0, uTexel.y)).rgb; c = max(c + (c - bl * 0.25) * uSharp, 0.0); }",
     " float l = dot(c, vec3(0.2126, 0.7152, 0.0722));",
     // split tone: cool blue-grey shadows, warm golden highlights
     " c += vec3(-0.008, 0.002, 0.018) * (1.0 - smoothstep(0.0, 0.42, l));",
     " c += vec3(0.014, 0.007, -0.012) * smoothstep(0.55, 1.0, l);",
     // gentle filmic S-curve + saturation (crisp, clear Montana air rather than haze)
-    " c = mix(c, c * c * (3.0 - 2.0 * c), 0.2);",
+    " c = mix(c, c * c * (3.0 - 2.0 * c), 0.3);",
     " float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722));",
-    " c = mix(vec3(l2), c, 1.09);",
+    " c = mix(vec3(l2), c, 1.17);",
     // subtle edge vignette (aspect-correct so phones don't get a tunnel)
     " vec2 q = vUv - 0.5; q.x *= max(uAspect, 1.0); q.y *= max(1.0 / uAspect, 1.0) * 0.8;",
     " c *= 1.0 - smoothstep(0.42, 1.0, length(q)) * uVignette;",
@@ -102,6 +104,8 @@ export class PostFX {
     this.composer.setSize(w, h);
     if (this.bloom) this.bloom.setSize(Math.max(1, w * pr * this.q.bloomScale), Math.max(1, h * pr * this.q.bloomScale));
     this.grade.uniforms.uAspect!.value = w / Math.max(1, h);
+    (this.grade.uniforms.uTexel!.value as THREE.Vector2).set(1 / Math.max(1, w * pr), 1 / Math.max(1, h * pr));
+    this.grade.uniforms.uSharp!.value = this.q.mobile ? 0 : 0.35;
   }
   render(dt?: number): void { this.composer.render(dt); }
   dispose(): void { this.composer.dispose(); this.bloom?.dispose(); this.ao?.dispose(); this.smaa?.dispose(); }

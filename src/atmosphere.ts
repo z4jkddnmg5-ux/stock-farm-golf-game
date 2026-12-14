@@ -3,7 +3,8 @@
 // so the real Bitterroot / Sapphire backdrop melts into the same sky colour it sits against.
 import * as THREE from "three";
 
-export const SUN_DIR = new THREE.Vector3(0.62, 0.36, 0.7).normalize();
+// ~33 deg sun (late-morning Montana light, as in the VR flyovers / club drone footage): bright, clear turf with short crisp shadows
+export const SUN_DIR = new THREE.Vector3(0.62, 0.6, 0.7).normalize();
 const v = (c: THREE.Vector3) => "vec3(" + c.x.toFixed(4) + "," + c.y.toFixed(4) + "," + c.z.toFixed(4) + ")";
 const lin = (hex: string) => { const c = new THREE.Color(hex); return "vec3(" + c.r.toFixed(4) + "," + c.g.toFixed(4) + "," + c.b.toFixed(4) + ")"; };
 
@@ -13,8 +14,8 @@ export const ATMOS_GLSL = [
   "const vec3 ATM_HAZE = " + lin("#b6c4da") + ";", // clean, dry Montana horizon (pale blue, not grey overcast)
   "const vec3 ATM_SUNHAZE = " + lin("#f4e0bd") + ";",
   "const vec3 ATM_BELT = " + lin("#d9b9c4") + ";",
-  "const vec3 ATM_ZENITH = " + lin("#1f56ab") + ";",
-  "const vec3 ATM_MID = " + lin("#6e9bd6") + ";",
+  "const vec3 ATM_ZENITH = " + lin("#1a4ea6") + ";",
+  "const vec3 ATM_MID = " + lin("#6296da") + ";",
   "const vec3 ATM_SUNCOL = " + lin("#fff0d2") + ";",
   "vec3 atmHaze(vec3 d){",
   " float s = pow(max(dot(d, ATM_SUN), 0.0), 5.0);",
