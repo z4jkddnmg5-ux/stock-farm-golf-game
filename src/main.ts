@@ -566,8 +566,8 @@ function prepareAim(snap = false): void {
   golfer.setClub(clubCategory(clubId));
   camMode = "play";
   previewDirty = true;
+  world.wildlifeAim(ball, aimDir(yaw), clubId === "P", 3.9); // holes 15 / 17 / 11: the animals keep clear of the golfer; the elk grazes in the putting view (checked against the outgoing view)
   aimCamera(snap);
-  world.wildlifeAim(ball, aimDir(yaw), clubId === "P", 3.9); // holes 15 / 17 / 11: the animals keep clear of the golfer; the elk grazes in the putting view
   updateHud();
 }
 

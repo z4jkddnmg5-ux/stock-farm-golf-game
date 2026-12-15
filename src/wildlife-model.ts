@@ -182,7 +182,7 @@ function eye(r: number, pos: THREE.Vector3): THREE.Mesh { const me = M(new THREE
 
 // ---------------- grizzly ----------------
 function buildGrizzly(seg: number): Built {
-  const coat = furMat([5, 3], 0.95), dark = hex("#3a2717"), mid = hex("#6b4a2c"), tip = hex("#9c7a52"), belly = hex("#3b291a"), face = hex("#7a5636");
+  const coat = furMat([5, 3], 0.95), dark = hex("#24180f"), mid = hex("#4a321e"), tip = hex("#8a7050"), belly = hex("#2a1c12"), face = hex("#5c432c");
   // the shoulder hump, deep chest, round rump; grizzled (lighter) along the back and hump
   const torso = M(loft([
     { x: -0.95, y: 0.78, ht: 0.03, hb: 0.03, w: 0.03, c: mid },
@@ -191,7 +191,7 @@ function buildGrizzly(seg: number): Built {
     { x: -0.45, y: 0.8, ht: 0.36, hb: 0.36, w: 0.37, c: mid, cb: belly },
     { x: -0.1, y: 0.79, ht: 0.35, hb: 0.37, w: 0.38, c: mid, cb: belly },
     { x: 0.25, y: 0.84, ht: 0.38, hb: 0.38, w: 0.37, c: tip, cb: belly },
-    { x: 0.45, y: 0.9, ht: 0.42, hb: 0.36, w: 0.34, c: tip, cb: dark },
+    { x: 0.45, y: 0.93, ht: 0.48, hb: 0.36, w: 0.34, c: tip, cb: dark },
     { x: 0.65, y: 0.9, ht: 0.34, hb: 0.32, w: 0.28, c: mid, cb: dark },
     { x: 0.8, y: 0.86, ht: 0.2, hb: 0.22, w: 0.2, c: mid, cb: dark },
   ], seg, 0.05, 3), coat);
@@ -220,8 +220,8 @@ function buildGrizzly(seg: number): Built {
     neckUp: -0.18, neckDown: -0.95, headUp: -0.05, headDown: -0.45,
     bend: (front) => (front ? -1 : 1),
     leg(front, L1, L2, s) {
-      const top = front ? 0.17 : 0.2;
-      const upper = bone([{ x: -0.12, y: 0, ht: top, hb: top, w: top * 0.85, c: mid }, { x: L1 * 0.5, y: 0, ht: top * 0.85, hb: top * 0.85, w: top * 0.7, c: dark }, { x: L1 + 0.04, y: 0, ht: 0.11, hb: 0.11, w: 0.1, c: dark }], s, coat);
+      const top = front ? 0.16 : 0.18;
+      const upper = bone([{ x: -0.34, y: 0, ht: top * 0.6, hb: top * 0.6, w: top * 0.5, c: mid }, { x: -0.12, y: 0, ht: top, hb: top, w: top * 0.7, c: mid }, { x: L1 * 0.5, y: 0, ht: top * 0.85, hb: top * 0.85, w: top * 0.7, c: dark }, { x: L1 + 0.04, y: 0, ht: 0.11, hb: 0.11, w: 0.1, c: dark }], s, coat);
       const lower = bone([{ x: -0.03, y: 0, ht: 0.11, hb: 0.11, w: 0.1, c: dark }, { x: L2 * 0.6, y: 0, ht: 0.1, hb: 0.1, w: 0.09, c: dark }, { x: L2, y: 0, ht: 0.1, hb: 0.1, w: 0.095, c: dark }], s, coat);
       const foot = new THREE.Group();
       const paw = M(loft([{ x: -0.1, y: 0.04, ht: 0.05, hb: 0.04, w: 0.09, c: dark }, { x: 0.02, y: 0.05, ht: 0.06, hb: 0.05, w: 0.1, c: dark }, { x: 0.14, y: 0.035, ht: 0.035, hb: 0.035, w: 0.09, c: dark }, { x: 0.17, y: 0.03, ht: 0.01, hb: 0.01, w: 0.04, c: dark }], s, 0, 7), coat);
@@ -439,7 +439,9 @@ export class Wildlife {
   /** hole 11, a putt: if the elk is out of the shot (and the move would not be seen), it is already grazing in the putting camera's view */
   framePutt(cam: WP, dir: WP, halfH: number, focus: WP, camera: THREE.Camera): boolean {
     const a = this.actors.find((x) => x.species === "elk"); if (!a || !a.walker) return false;
-    const inView = (p: WP) => { const v = new THREE.Vector3(p.x, this.course.heightAt(p.x, p.z) + 1, p.z).project(camera); return v.z < 1 && Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15; };
+    const inView = (p: WP) => { // in the outgoing view and close enough to be more than a speck
+      if (Math.hypot(p.x - camera.position.x, p.z - camera.position.z) > 140) return false;
+      camera.updateMatrixWorld(); const v = new THREE.Vector3(p.x, this.course.heightAt(p.x, p.z) + 1, p.z).project(camera); return v.z < 1 && Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15; };
     const cur = a.path.at(a.walker.s);
     // already in the new putting view? keep it
     const dx = cur.x - cam.x, dz = cur.z - cam.z, f = dx * dir.x + dz * dir.z, l = -dx * dir.z + dz * dir.x;

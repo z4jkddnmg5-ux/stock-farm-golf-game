@@ -448,6 +448,7 @@ export class World {
   /** where the golfer stands (the ball at rest): the animals keep their distance and the moose watches it */
   wildFocus: { x: number; z: number } | null = null;
   private buildAnimals(): void {
+    if (new URLSearchParams(location.search).get("wild") === "0") return; // QA A/B: no animals
     const lowTier = this.quality.tier === "phone" || this.quality.tier === "low";
     const w = new Wildlife(this.course, lowTier, this.camera.aspect || 16 / 9);
     if (!w.actors.length) return;
