@@ -17,7 +17,7 @@ await page.addInitScript(() => {
 });
 const G = (fn, arg) => page.evaluate(fn, arg);
 const hole = +(process.env.HOLE || 15);
-await page.goto(base + "?fly=0&hole=" + hole + (process.env.Q || ""), { waitUntil: "load" });
+await page.goto(base + "?fly=0&wild=1&hole=" + hole + (process.env.Q || ""), { waitUntil: "load" });
 await page.waitForFunction(() => window.__golf && window.__golf.mode === "intro", null, { timeout: 240000 });
 await G(() => window.__golf.world.ready);
 await page.waitForTimeout(1500);

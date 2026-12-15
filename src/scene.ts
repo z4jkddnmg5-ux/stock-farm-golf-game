@@ -448,7 +448,8 @@ export class World {
   /** where the golfer stands (the ball at rest): the animals keep their distance and the moose watches it */
   wildFocus: { x: number; z: number } | null = null;
   private buildAnimals(): void {
-    if (new URLSearchParams(location.search).get("wild") === "0") return; // QA A/B: no animals
+    // the procedural animals did not reach the AAA bar: OFF unless ?wild=1 (QA / review only) until real models replace them
+    if (new URLSearchParams(location.search).get("wild") !== "1") return;
     const lowTier = this.quality.tier === "phone" || this.quality.tier === "low";
     const w = new Wildlife(this.course, lowTier, this.camera.aspect || 16 / 9);
     if (!w.actors.length) return;
