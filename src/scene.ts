@@ -364,7 +364,7 @@ export class World {
     this.cutTex?.dispose(); this.cutTex = null; this.fwField = null;
     this.vegChunks = [];
     this.eagles = null; // their meshes / materials went with this.hole
-    this.wildlife = null;
+    this.wildlife?.dispose(); this.wildlife = null;
     if (this.mirror) { this.mirror.getRenderTarget().dispose(); this.mirror = null; }
     this.turf = null;
     for (const p of this.particles) { this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); }
@@ -448,8 +448,9 @@ export class World {
   /** where the golfer stands (the ball at rest): the animals keep their distance and the moose watches it */
   wildFocus: { x: number; z: number } | null = null;
   private buildAnimals(): void {
-    // the procedural animals did not reach the AAA bar: OFF unless ?wild=1 (QA / review only) until real models replace them
-    if (new URLSearchParams(location.search).get("wild") !== "1") return;
+    // on by default; ?wild=0 (or localStorage sf-wildlife = "0") turns the animals off
+    if (new URLSearchParams(location.search).get("wild") === "0") return;
+    try { if (localStorage.getItem("sf-wildlife") === "0" && new URLSearchParams(location.search).get("wild") !== "1") return; } catch { /* private mode */ }
     const lowTier = this.quality.tier === "phone" || this.quality.tier === "low";
     const w = new Wildlife(this.course, lowTier, this.camera.aspect || 16 / 9);
     if (!w.actors.length) return;

@@ -55,7 +55,7 @@ export class AnimalModel {
         // matte, natural pelage (no plastic sheen); antlers / hooves a little smoother
         if (n.startsWith("fur")) { s.roughness = Math.max(s.roughness, 0.92); s.metalness = 0; s.envMapIntensity = 0.7; }
         else if (n.includes("antler")) { s.roughness = Math.max(s.roughness, 0.7); s.metalness = 0; }
-        if (this.species === "grizzly" && n.startsWith("fur")) s.color.multiply(new THREE.Color(0.78, 0.66, 0.56)); // the source is a cartoon orange-brown: a real grizzly is a dark, grizzled brown
+        if (this.species === "grizzly" && n.startsWith("fur")) s.color.multiply(new THREE.Color(0.5, 0.4, 0.32)); // the source is a cartoon orange-brown: a real grizzly is a dark, grizzled brown
         if (this.species === "moose" && n === "fur_moose") s.color.multiply(new THREE.Color(1.12, 1.0, 0.9)); // a warm dark brown, not black
         return s;
       });
