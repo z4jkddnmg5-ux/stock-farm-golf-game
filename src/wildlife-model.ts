@@ -7,6 +7,7 @@ import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { Course } from "./course";
+import { ELK_NECK, NeckBend } from "./wildlife-neck";
 import { Path, SPECIES, Walker, WILD_HOLES, bodyPose, elkPath, elkSpotInView, grizzlyPath, headYawTo, mooseSpot, type Species, type SpeciesSpec, type WP } from "./wildlife";
 
 export const WILD_FILES: Record<Species, string> = { grizzly: "grizzly-bear.glb", moose: "bull-moose.glb", elk: "bull-elk.glb" };
@@ -26,6 +27,19 @@ function load(species: Species): Promise<GLTF> {
 }
 const clip = (g: GLTF, name: string) => g.animations.find((a) => a.name === name) ?? null;
 
+/** dark grizzled brown: desaturate the (orange) base colour, then frost the silhouette edges like guard-hair tips */
+function grizzle(m: THREE.MeshStandardMaterial): void {
+  m.color.multiply(new THREE.Color(0.8, 0.7, 0.62));
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\n" +
+      "float gl = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));\n" +
+      "diffuseColor.rgb = mix(vec3(gl), diffuseColor.rgb, 0.36) * vec3(1.0, 0.9, 0.78);\n" +
+      "float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.5);\n" +
+      "diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.5, 0.36) * (gl + 0.25), rim * 0.55);\n");
+  };
+  m.customProgramCacheKey = () => "grizzle2";
+}
+
 export class AnimalModel {
   readonly root = new THREE.Group();
   private readonly pitch = new THREE.Group();
@@ -35,6 +49,7 @@ export class AnimalModel {
   private idle: THREE.AnimationAction | null = null;
   private walk: THREE.AnimationAction | null = null;
   private head: THREE.Object3D | null = null;
+  private neck: NeckBend | null = null;
   disposed = false;
   constructor(readonly species: Species, private readonly low: boolean, seed = 1) {
     this.spec = SPECIES[species];
@@ -55,8 +70,13 @@ export class AnimalModel {
         // matte, natural pelage (no plastic sheen); antlers / hooves a little smoother
         if (n.startsWith("fur")) { s.roughness = Math.max(s.roughness, 0.92); s.metalness = 0; s.envMapIntensity = 0.7; }
         else if (n.includes("antler")) { s.roughness = Math.max(s.roughness, 0.7); s.metalness = 0; }
-        if (this.species === "grizzly" && n.startsWith("fur")) s.color.multiply(new THREE.Color(0.5, 0.4, 0.32)); // the source is a cartoon orange-brown: a real grizzly is a dark, grizzled brown
-        if (this.species === "moose" && n === "fur_moose") s.color.multiply(new THREE.Color(1.12, 1.0, 0.9)); // a warm dark brown, not black
+        if (this.species === "grizzly" && n.startsWith("fur")) grizzle(s); // the source coat is a saturated cartoon orange: pull it to a dark, grizzled brown with pale guard-hair tips
+        if (this.species === "moose") {
+          // dark brown body (the file's is near black) and legs of the same family, only a little lighter, not pale grey
+          if (n === "fur_moose") s.color.multiply(new THREE.Color(1.6, 1.6, 1.5));
+          else if (n === "fur_moosedark") s.color.multiply(new THREE.Color(1.4, 1.4, 1.35));
+          else if (n === "fur_mooselight") s.color.multiply(new THREE.Color(0.7, 0.62, 0.55));
+        }
         return s;
       });
       m.material = Array.isArray(m.material) ? mats : mats[0]!;
@@ -64,6 +84,7 @@ export class AnimalModel {
     this.pitch.add(inner);
     this.head = inner.getObjectByName("Head") ?? null;
     if (this.species === "grizzly") this.head = null; // the bear's head is a skinned bone: it keeps the clip's own head motion
+    if (this.species === "elk" && this.head) this.neck = new NeckBend(inner, this.head);
     this.mixer = new THREE.AnimationMixer(inner);
     const ci = clip(g, "Idle"), cw = clip(g, "Walk");
     if (ci) { this.idle = this.mixer.clipAction(ci); this.idle.play(); this.idle.time = (seed * 1.7) % ci.duration; }
@@ -83,9 +104,9 @@ export class AnimalModel {
     if (this.idle) this.idle.setEffectiveWeight(1 - w);
     this.mixer.update(dt);
     if (this.head) {
-      // after the clip: turn the head to the golfer (moose) and lower it to graze (elk)
+      // after the clip (it rewrites the head bone every frame): turn the head to the golfer (moose, elk), then bend the elk's neck to graze
       this.head.rotateY(THREE.MathUtils.clamp(look, -1.0, 1.0));
-      if (down > 0) this.head.rotateX(THREE.MathUtils.smoothstep(down, 0, 1) * 1.05); // +X tips the nose down (checked in QA)
+      if (this.neck) this.neck.apply(THREE.MathUtils.smoothstep(down, 0, 1) * ELK_NECK.maxPitch);
     }
   }
   dispose(): void { this.disposed = true; this.mixer?.stopAllAction(); }
