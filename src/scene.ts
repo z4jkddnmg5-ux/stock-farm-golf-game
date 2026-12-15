@@ -1,6 +1,7 @@
 // Three.js world: real Stock Farm 18-hole terrain, surfaces, lidar pines, Bitterroot backdrop, golden-hour light.
 import { EaglePair, PHOTO_SPOT, eagleSite, isDeciduous, markDeciduous } from "./eagles";
 import { EagleModel } from "./eagle-model";
+import { Wildlife } from "./wildlife-model";
 import { buildDeciduous } from "./cottonwood";
 import { REFLECT_LAYER, mirrorLayers, pondMirror } from "./pond-mirror";
 import type { Reflector } from "three/examples/jsm/objects/Reflector.js";
@@ -318,6 +319,7 @@ export class World {
     }).then(() => mtn.reveal()));
     this.buildTrees();
     this.buildWildlife();
+    this.buildAnimals();
     this.buildVeg();
     this.buildTurfBlades();
     this.buildTeeMarkers();
@@ -362,6 +364,7 @@ export class World {
     this.cutTex?.dispose(); this.cutTex = null; this.fwField = null;
     this.vegChunks = [];
     this.eagles = null; // their meshes / materials went with this.hole
+    this.wildlife = null;
     if (this.mirror) { this.mirror.getRenderTarget().dispose(); this.mirror = null; }
     this.turf = null;
     for (const p of this.particles) { this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); }
@@ -439,6 +442,23 @@ export class World {
       if (im.isInstancedMesh && im.count > 2500) return;
       o.layers.enable(REFLECT_LAYER);
     });
+  }
+  /** holes 15 / 17 / 11: the grizzly, the bull moose and the bull elk (null elsewhere) */
+  wildlife: Wildlife | null = null;
+  /** where the golfer stands (the ball at rest): the animals keep their distance and the moose watches it */
+  wildFocus: { x: number; z: number } | null = null;
+  private buildAnimals(): void {
+    const lowTier = this.quality.tier === "phone" || this.quality.tier === "low";
+    const w = new Wildlife(this.course, lowTier, this.camera.aspect || 16 / 9);
+    if (!w.actors.length) return;
+    this.wildlife = w; this.hole.add(w.group);
+    w.update(0, this.wildFocus, this.camera);
+  }
+  /** a new shot is set up: hole 17 re-places the moose for the screen shape; hole 11 puts the elk in the putting view */
+  wildlifeAim(ball: { x: number; z: number }, dir: { x: number; z: number }, putt: boolean, back: number): void {
+    this.wildFocus = { x: ball.x, z: ball.z };
+    const w = this.wildlife; if (!w) return;
+    if (putt) { const v = THREE.MathUtils.degToRad(this.camera.fov) / 2, hh = Math.atan(Math.tan(v) * this.camera.aspect); w.framePutt({ x: ball.x - dir.x * back, z: ball.z - dir.z * back }, dir, hh, ball, this.camera); }
   }
   /** hole 8: the resident bald eagle pair (null on every other hole) */
   eagles: { pair: EaglePair; models: EagleModel[] } | null = null;
@@ -1571,6 +1591,7 @@ export class World {
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 0.8 ? 62 : 50;
     this.camera.updateProjectionMatrix();
+    if (this.wildlife?.moose) this.wildlife.placeMoose(w / h); // hole 17: keep the moose in the address view's side third for this screen shape
     this.holeH = h * this.renderer.getPixelRatio() / 40;
     this.beadMat.uniforms.uScale!.value = this.holeH;
   }
@@ -2010,6 +2031,7 @@ export class World {
     }
     if (this.waterNormal) { this.waterNormal.offset.set(this.time * 0.006, this.time * 0.0045); }
     if (this.eagles) { if (this.eaglesRun) this.eagles.pair.clock += dt; this.poseEagles(); }
+    this.wildlife?.update(dt, this.wildFocus, this.camera);
     if (this.mirror) mirrorLayers(this.mirror, this.camera, this.time);
     this.tracer.update(this.camera, dt, this.inFlight);
   }

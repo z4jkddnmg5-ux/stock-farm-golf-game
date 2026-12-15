@@ -567,6 +567,7 @@ function prepareAim(snap = false): void {
   camMode = "play";
   previewDirty = true;
   aimCamera(snap);
+  world.wildlifeAim(ball, aimDir(yaw), clubId === "P", 3.9); // holes 15 / 17 / 11: the animals keep clear of the golfer; the elk grazes in the putting view
   updateHud();
 }
 
@@ -1398,6 +1399,13 @@ function abortEagleCam(): void {
   endEagleCam();
   eagle.run.abort(); eagle = null; eagleUi?.hide();
 }
+// QA hooks for the hole 15 / 17 / 11 wildlife (ambient only: they never move the camera or touch the ball)
+(window as unknown as { __wildlife: unknown }).__wildlife = {
+  get info() { const w = world.wildlife; return w ? w.actors.map((a) => { const p = a.model.root.position; return { species: a.species, s: a.walker ? +a.walker.s.toFixed(1) : null, activity: a.walker ? a.walker.activity : "watch", pos: [p.x, p.y, p.z].map((v) => +v.toFixed(1)), visible: a.model.root.visible }; }) : null; },
+  /** QA: put a walker at route distance s (and optionally freeze it) */
+  set(s: number, freeze = false) { const w = world.wildlife; if (!w) return; for (const a of w.actors) if (a.walker) { a.walker.s = s; } w.run = !freeze; },
+  run(on: boolean) { if (world.wildlife) world.wildlife.run = on; },
+};
 (window as unknown as { __eagle: unknown }).__eagle = {
   get info() { const e = world.eagles; return e ? { clock: +e.pair.clock.toFixed(2), modes: [0, 1].map((i) => e.pair.state(i as 0 | 1).mode), cam: eagle ? eagle.run.phase : null, played: eagleLog.played, pending: eaglePending } : null; },
   get phase() { return eagle ? eagle.run.phase : null; },
