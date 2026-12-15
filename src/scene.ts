@@ -462,33 +462,37 @@ export class World {
     this.eagles = { pair, models };
     this.poseEagles();
   }
-/** a few rounded, half-sunk river stones in the near shallows below the photo spot (the green-side bank), mirrored by the pond */
+/** a cluster or two of small, angular, flattened stones along the near shoreline below the photo spot: in a few cm of water, some partly out of it; grey / tan with darker wet tones */
   private buildShallowStones(): void {
     const c = this.course, water = c.heightAt(-4, -356);
-    const geo = new THREE.SphereGeometry(1, 18, 12);
+    const geo = new THREE.IcosahedronGeometry(1, 1).toNonIndexed();
     const p = geo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 1 + 0.07 * Math.sin(x * 5.1 + z * 3.7) + 0.05 * Math.sin(y * 6.3 - x * 2.2); p.setXYZ(i, x * n, y * n, z * n); }
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 1 + 0.22 * Math.sin(x * 4.3 + z * 2.9) + 0.18 * Math.sin(y * 5.7 - x * 3.1 + 1.3) + 0.12 * Math.sin(z * 7.9 + y * 2.1); p.setXYZ(i, x * n, y * n * 0.55, z * n); } // lumpy, flattened
     geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({ color: "#6f675c", roughness: 0.78, metalness: 0 });
-    const N = 6, im = new THREE.InstancedMesh(geo, mat, N);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc3 = new THREE.Vector3(), at = new THREE.Vector3();
-    // along rays fanning out from the photo spot toward the tree, the first point that is under water, then ~0.6-2.5 m further out
-    const offs: [number, number, number, number][] = [[-0.3, 3.2, 0.34, 0.2], [-0.2, 5.4, 0.26, 0.15], [-0.07, 4.1, 0.42, 0.22], [0.06, 6.3, 0.24, 0.14], [0.17, 3.6, 0.3, 0.18], [0.28, 5.0, 0.22, 0.13]];
+    const mat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.86, metalness: 0, flatShading: true });
+    const N = 16, im = new THREE.InstancedMesh(geo, mat, N);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc3 = new THREE.Vector3(), at = new THREE.Vector3(), col = new THREE.Color();
+    const tones = ["#8e9091", "#9b9c9a", "#b8a487", "#c4b190", "#756c62", "#686560"]; // grey, tan, dark wet
+    let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    // shallows right at the bank below the photo spot (the shore there is a few m behind the lens; the engine's pond floor is flat at the waterline, so a stone is a few cm deep by construction)
+    const fx = -0.09, fz = 0.996, rx = fz, rz = -fx; // forward (toward the cottonwood) and right
+    const clusters = [{ f: 3.6, r: -2.4, n: 5 }, { f: 4.4, r: 0.3, n: 4 }, { f: 3.9, r: 2.5, n: 5 }]; // loose groups, uneven, not a grid
     let n = 0;
-    offs.forEach(([ang, out, rad, hgt], i) => {
-      const bx = -10.9 - PHOTO_SPOT.x, bz = -328.3 - PHOTO_SPOT.z, bl = Math.hypot(bx, bz), ca = Math.cos(ang), sa = Math.sin(ang);
-      const dx = (bx * ca - bz * sa) / bl, dz = (bx * sa + bz * ca) / bl;
-      let d = 1; while (d < 30 && c.heightAt(PHOTO_SPOT.x + dx * d, PHOTO_SPOT.z + dz * d) > water + 0.03) d += 0.25;
-      if (d >= 30) return;
-      const x = PHOTO_SPOT.x + dx * (d + out), z = PHOTO_SPOT.z + dz * (d + out);
-      e.set(0.2 * Math.sin(i * 2.3), i * 1.7, 0.15 * Math.cos(i * 1.9)); q.setFromEuler(e);
-      sc3.set(rad, hgt, rad * (0.8 + 0.3 * Math.sin(i * 3.1))); at.set(x, water + 0.07 + hgt * 0.25, z);
-      m.compose(at, q, sc3); im.setMatrixAt(n++, m);
-    });
-    im.count = n; im.instanceMatrix.needsUpdate = true; im.castShadow = false; im.receiveShadow = true;
+    for (const cl of clusters) for (let k = 0; k < cl.n && n < N; k++) {
+      const f = cl.f + (rnd() - 0.5) * 1.5, rr = cl.r + (rnd() - 0.5) * 1.7;
+      const x = PHOTO_SPOT.x + fx * f + rx * rr, z = PHOTO_SPOT.z + fz * f + rz * rr;
+      const depth = water - c.heightAt(x, z); if (depth > 0.07) continue; // only a few cm deep (or dry)
+      const r = 0.13 + rnd() * 0.15, hgt = r * (0.6 + rnd() * 0.4);
+      e.set((rnd() - 0.5) * 0.35, rnd() * 6.28, (rnd() - 0.5) * 0.35); q.setFromEuler(e);
+      sc3.set(r * (1 + rnd() * 0.5), hgt, r * (0.7 + rnd() * 0.4));
+      at.set(x, Math.max(c.heightAt(x, z), water - 0.05) + hgt * 0.45, z); // sunk about a third: the top clears the water -> partly out, wet base
+      m.compose(at, q, sc3); im.setMatrixAt(n, m);
+      col.set(tones[Math.floor(rnd() * tones.length)]!).multiplyScalar(0.9 + rnd() * 0.2); im.setColorAt(n, col); n++;
+    }
+    im.count = n; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; im.castShadow = false; im.receiveShadow = true;
     if (n) this.hole.add(im); else { geo.dispose(); mat.dispose(); }
   }
-  private poseEagles(): void {
+    private poseEagles(): void {
     const e = this.eagles; if (!e) return;
     const cp = this.camera.position;
     e.models.forEach((m, i) => {
