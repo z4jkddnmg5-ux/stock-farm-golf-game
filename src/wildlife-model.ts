@@ -73,9 +73,9 @@ export class AnimalModel {
         if (this.species === "grizzly" && n.startsWith("fur")) grizzle(s); // the source coat is a saturated cartoon orange: pull it to a dark, grizzled brown with pale guard-hair tips
         if (this.species === "moose") {
           // dark brown body (the file's is near black) and legs of the same family, only a little lighter, not pale grey
-          if (n === "fur_moose") s.color.multiply(new THREE.Color(1.6, 1.6, 1.5));
+          if (n === "fur_moose") s.color.multiply(new THREE.Color(1.9, 1.65, 1.25));
           else if (n === "fur_moosedark") s.color.multiply(new THREE.Color(1.4, 1.4, 1.35));
-          else if (n === "fur_mooselight") s.color.multiply(new THREE.Color(0.7, 0.62, 0.55));
+          else if (n === "fur_mooselight") { s.map = null; s.color.setRGB(0.1, 0.062, 0.038); } // the pale grey-blue leg texture reads as cold grey under sky light: a plain dark brown, a shade lighter than the body
         }
         return s;
       });
