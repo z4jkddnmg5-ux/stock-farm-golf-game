@@ -114,10 +114,10 @@ export function buildDeciduous(trees: DecidTree[], leafK = 1, perches: { x: numb
       }
       for (let i = 0; i < SEG; i++) { const k = base + i, k2 = base + SEG + 1 + i; idx.push(k, k2, k + 1, k + 1, k2, k2 + 1); }
     }
-    // leaf clumps: 25-40 separate masses on the cottonwood (8-14 on the small ones), spread out by farthest-point picking so real sky shows
+    // leaf clumps: up to 40 separate, fuller masses on the cottonwood (8-14 on the small ones), spread out by farthest-point picking so real sky shows
     // between them and the grey limbs read through; the top third thins out and goes partly bare (where the eagles perch)
     const cand = sk.clumps.map((cl) => ({ w: W(cl.p), s: cl.s * 1.1 })).filter((c) => (c.w.y - t.y0) / t.h >= 0.3);
-    const want = t.big ? 34 : 8 + Math.floor(r() * 6), pick: { w: THREE.Vector3; s: number }[] = [];
+    const want = t.big ? 40 : 8 + Math.floor(r() * 6), pick: { w: THREE.Vector3; s: number }[] = [];
     if (cand.length) pick.push(cand.splice(Math.floor(r() * cand.length), 1)[0]!);
     while (pick.length < want && cand.length) {
       let bi = 0, bd = -1;
@@ -128,10 +128,10 @@ export function buildDeciduous(trees: DecidTree[], leafK = 1, perches: { x: numb
     }
     const PAL = ["#E8B53A", "#F2C94C", "#EDBF44", "#D9962C", "#F5E08A"].map((h) => new THREE.Color(h)), PW = [0.3, 0.27, 0.16, 0.13, 0.14];
     for (const cl of pick) {
-      const hf = (cl.w.y - t.y0) / t.h, s0 = Math.min(cl.s, t.big ? 2.1 : 1.4) * (hf > 0.78 ? 0.75 : 1);
+      const hf = (cl.w.y - t.y0) / t.h, s0 = Math.min(cl.s * (t.big ? 1.18 : 1), t.big ? 2.6 : 1.4) * (hf > 0.78 ? 0.75 : 1);
       let u = r(), pi = 0; while (pi < PW.length - 1 && u > PW[pi]!) { u -= PW[pi]!; pi++; }
       const cc = PAL[pi]!.clone();
-      const n = Math.max(5, Math.round((t.big ? 22 : 11) * leafK * (0.7 + r() * 0.6)));
+      const n = Math.max(5, Math.round((t.big ? 30 : 11) * leafK * (0.7 + r() * 0.6)));
       for (let k = 0; k < n; k++) {
         const s = s0 * (0.8 + r() * 0.5) / Math.sqrt(Math.max(0.55, leafK));
         const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * s0 * 0.85;

@@ -27,6 +27,7 @@ export type TreeWithDecid = Tree & { decid?: number };
 export function markDeciduous(course: Course): DecidTree[] {
   if (course.data.hole !== EAGLE_HOLE) return [];
   const out: DecidTree[] = [];
+  addStand(course);
   CLUMP.forEach((c, i) => {
     const t = course.trees.find((tt) => Math.abs(tt.x - c.u) < 0.15 && Math.abs(tt.z + c.v) < 0.15) as TreeWithDecid | undefined;
     if (!t) return;
@@ -38,6 +39,26 @@ export function markDeciduous(course: Course): DecidTree[] {
     if (t.decid !== 1) out.push({ x: t.x, z: t.z, y0: t.y0, h: t.h, r: t.r, big: t.decid === 0, seed: i * 7.31 + 1 });
   });
   return out;
+}
+/**
+ * The dark stand of ponderosas just west of the cottonwood (to its right from the photo spot): in the user's photo they crowd in beside it, big and
+ * dense, where the lidar crowns are sparse and short (a few young pines). Filled in at the photo's scale (10-13 m, clearly shorter than the
+ * ~19 m cottonwood), only on dry ground and never on top of an existing crown. Added once per course.
+ */
+const STAND: [number, number, number][] = [
+  [-18.6, -331.8, 11.6], [-21.4, -326.9, 12.6], [-23.9, -333.6, 10.8], [-26.2, -328.4, 12.9], [-20.2, -337.2, 10.1],
+  [-28.9, -334.1, 11.8], [-24.6, -321.7, 10.6], [-30.8, -327.0, 12.2], [-27.4, -339.4, 10.3], [-33.1, -332.6, 11.2], [-19.4, -319.6, 9.8],
+];
+const standDone = new WeakSet<Course>();
+function addStand(course: Course): void {
+  if (standDone.has(course)) return; standDone.add(course);
+  const water = course.heightAt(-4, -356);
+  for (const [x, z, h] of STAND) {
+    const y0 = course.heightAt(x, z);
+    if (y0 < water + 0.3) continue;
+    if (course.trees.some((t) => Math.hypot(t.x - x, t.z - z) < Math.max(2.6, t.r * 0.8))) continue;
+    course.trees.push({ x, z, y0, h, r: h * 0.2, kind: 0 });
+  }
 }
 export function isDeciduous(t: Tree): boolean { return (t as TreeWithDecid).decid !== undefined; }
 

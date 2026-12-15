@@ -105,7 +105,7 @@ export function overTree(q: { x: number; y: number }, box: { x0: number; x1: num
 /** under the caption card (bottom-left in landscape, across the bottom on portrait phones) */
 export function underCaption(q: { x: number; y: number }, portrait: boolean): boolean { return portrait ? q.y < -0.52 : q.x < -0.28 && q.y < -0.42; }
 
-export interface ECamPair { centroid(c: number): EV3; yaw(c: number): number; state(i: 0 | 1, c: number): { pos: EV3; mode: string; yaw: number }; soaring(c: number): boolean; birds: readonly { tSoar: number; tLand: number }[] }
+export interface ECamPair { centroid(c: number): EV3; yaw(c: number): number; state(i: 0 | 1, c: number): { pos: EV3; mode: string; yaw: number; bank?: number }; soaring(c: number): boolean; birds: readonly { tSoar: number; tLand: number }[] }
 /**
  * The eagle clock to cut in at: over the pair's flight, the 4.6 s shot that tells "flying home across the pond to their tree": both birds in frame,
  * the lead heading for the tree, the cottonwood beyond them mid-frame (never close, never low in frame, never over the near bird). Any shot with the crown
@@ -127,6 +127,7 @@ export function pickEagleCamClock(pair: ECamPair, tree: { x: number; y0: number;
       if (nb && overTree(nb, treeBox(p, tree, fov, aspect), aspect)) sc -= 8; // the near bird never in front of the crown / trunk
       if (nb && underCaption(nb, portrait)) sc -= 8; // ...nor under the caption
       if (lb && underCaption(lb, portrait)) sc -= 2;
+      if (Math.abs(sB.bank ?? 0) > 0.25) sc -= 4 * (Math.abs(sB.bank ?? 0) - 0.25) / 0.1; // banked hard in the turn its near wing points at the lens: wait for the straight glide
       const v = treeInView(p, tree, fov, aspect);
       if (v === "fg") { sc = -Infinity; break; } // hard reject (both orientations): the crown is never a foreground blob
       const pc = project(p, H, fov, aspect);

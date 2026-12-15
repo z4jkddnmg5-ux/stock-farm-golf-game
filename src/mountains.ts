@@ -174,7 +174,7 @@ export class Mountains {
             tValley: { value: tV ?? tN }, uValleyHalf: { value: tV && meta.texValley ? meta.texValley.half : 0 },
             uSun: { value: SUN_DIR.clone() }, uSunCol: { value: new THREE.Color("#ffeed4").multiplyScalar(0.88) },
             uSkyCol: { value: new THREE.Color("#c4d8f6").multiplyScalar(0.36) }, uGndCol: { value: new THREE.Color("#6b5d40").multiplyScalar(0.25) },
-            uZ0: { value: meta.z0 }, uSnow: { value: 2720 }, uCurv: { value: 0 },
+            uZ0: { value: meta.z0 }, uSnow: { value: 2480 }, uCurv: { value: 0 },
             uHazeK: { value: 1 / 45000 }, uHazeMax: { value: 0.28 }, uFade: this.fade,
           },
         });

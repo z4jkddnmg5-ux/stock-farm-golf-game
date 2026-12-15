@@ -1,5 +1,5 @@
 // Three.js world: real Stock Farm 18-hole terrain, surfaces, lidar pines, Bitterroot backdrop, golden-hour light.
-import { EaglePair, eagleSite, isDeciduous, markDeciduous } from "./eagles";
+import { EaglePair, PHOTO_SPOT, eagleSite, isDeciduous, markDeciduous } from "./eagles";
 import { EagleModel } from "./eagle-model";
 import { buildDeciduous } from "./cottonwood";
 import { REFLECT_LAYER, mirrorLayers, pondMirror } from "./pond-mirror";
@@ -454,12 +454,39 @@ export class World {
     const d = buildDeciduous(decid, lowTier ? 0.55 : 1, site ? site.perch : []);
     if (d) this.hole.add(d.group);
     if (!site) return;
+    this.buildShallowStones();
     const pair = new EaglePair(site);
     pair.clock = 8; // perched when the hole opens; first take-off ~18 s later
     const models = [new EagleModel(1), new EagleModel(2)];
     for (const m of models) this.hole.add(m.root);
     this.eagles = { pair, models };
     this.poseEagles();
+  }
+/** a few rounded, half-sunk river stones in the near shallows below the photo spot (the green-side bank), mirrored by the pond */
+  private buildShallowStones(): void {
+    const c = this.course, water = c.heightAt(-4, -356);
+    const geo = new THREE.SphereGeometry(1, 18, 12);
+    const p = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 1 + 0.07 * Math.sin(x * 5.1 + z * 3.7) + 0.05 * Math.sin(y * 6.3 - x * 2.2); p.setXYZ(i, x * n, y * n, z * n); }
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: "#6f675c", roughness: 0.78, metalness: 0 });
+    const N = 6, im = new THREE.InstancedMesh(geo, mat, N);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc3 = new THREE.Vector3(), at = new THREE.Vector3();
+    // along rays fanning out from the photo spot toward the tree, the first point that is under water, then ~0.6-2.5 m further out
+    const offs: [number, number, number, number][] = [[-0.3, 3.2, 0.34, 0.2], [-0.2, 5.4, 0.26, 0.15], [-0.07, 4.1, 0.42, 0.22], [0.06, 6.3, 0.24, 0.14], [0.17, 3.6, 0.3, 0.18], [0.28, 5.0, 0.22, 0.13]];
+    let n = 0;
+    offs.forEach(([ang, out, rad, hgt], i) => {
+      const bx = -10.9 - PHOTO_SPOT.x, bz = -328.3 - PHOTO_SPOT.z, bl = Math.hypot(bx, bz), ca = Math.cos(ang), sa = Math.sin(ang);
+      const dx = (bx * ca - bz * sa) / bl, dz = (bx * sa + bz * ca) / bl;
+      let d = 1; while (d < 30 && c.heightAt(PHOTO_SPOT.x + dx * d, PHOTO_SPOT.z + dz * d) > water + 0.03) d += 0.25;
+      if (d >= 30) return;
+      const x = PHOTO_SPOT.x + dx * (d + out), z = PHOTO_SPOT.z + dz * (d + out);
+      e.set(0.2 * Math.sin(i * 2.3), i * 1.7, 0.15 * Math.cos(i * 1.9)); q.setFromEuler(e);
+      sc3.set(rad, hgt, rad * (0.8 + 0.3 * Math.sin(i * 3.1))); at.set(x, water + 0.07 + hgt * 0.25, z);
+      m.compose(at, q, sc3); im.setMatrixAt(n++, m);
+    });
+    im.count = n; im.instanceMatrix.needsUpdate = true; im.castShadow = false; im.receiveShadow = true;
+    if (n) this.hole.add(im); else { geo.dispose(); mat.dispose(); }
   }
   private poseEagles(): void {
     const e = this.eagles; if (!e) return;
