@@ -126,12 +126,12 @@ const legs4 = (fx: number, hx: number, fs: number, hs: number): LegSpec[] => [
   { fwd: hx, side: hs, off: 0.5, front: false }, { fwd: fx, side: fs, off: 0.75, front: true },
 ];
 export const SPECIES: Record<Species, SpeciesSpec> = {
-  // adult male grizzly ~2.1 m nose to tail, ~1.0-1.1 m at the shoulder hump; a slow rolling walk ~1 m/s
-  grizzly: { length: 2.1, radius: 1.3, hipH: 0.8, shoulderH: 0.84, front: [0.45, 0.47], hind: [0.47, 0.45], stride: 1.05, duty: 0.62, lift: 0.11, walkSpeed: 0.95, legs: legs4(0.62, -0.58, 0.2, 0.19) },
+  // adult male grizzly ~2.1 m nose to tail, ~1.0-1.1 m at the shoulder hump; a slow rolling amble ~0.7 m/s
+  grizzly: { length: 2.1, radius: 1.3, hipH: 0.8, shoulderH: 0.84, front: [0.45, 0.47], hind: [0.47, 0.45], stride: 1.05, duty: 0.62, lift: 0.11, walkSpeed: 0.7, legs: legs4(0.62, -0.58, 0.2, 0.19) },
   // bull moose ~3 m long, ~1.9 m at the withers, long legs
   moose: { length: 3.0, radius: 1.8, hipH: 1.45, shoulderH: 1.52, front: [0.86, 0.86], hind: [0.86, 0.82], stride: 1.9, duty: 0.62, lift: 0.16, walkSpeed: 1.1, legs: legs4(0.9, -0.88, 0.24, 0.24) },
-  // bull elk ~2.4 m long, ~1.45 m at the shoulder; grazing amble ~0.65 m/s
-  elk: { length: 2.4, radius: 1.5, hipH: 1.13, shoulderH: 1.2, front: [0.6, 0.62], hind: [0.62, 0.58], stride: 1.45, duty: 0.63, lift: 0.12, walkSpeed: 0.62, legs: legs4(0.72, -0.72, 0.18, 0.19) },
+  // bull elk ~2.4 m long, ~1.5 m at the shoulder; an unhurried walk ~1 m/s between grazing stops
+  elk: { length: 2.4, radius: 1.5, hipH: 1.13, shoulderH: 1.2, front: [0.6, 0.62], hind: [0.62, 0.58], stride: 1.45, duty: 0.63, lift: 0.12, walkSpeed: 1.0, legs: legs4(0.72, -0.72, 0.18, 0.19) },
 };
 
 // ---------------- gait: planted feet, no sliding ----------------
