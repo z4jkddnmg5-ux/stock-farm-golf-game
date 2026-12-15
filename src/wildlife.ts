@@ -285,16 +285,18 @@ export function ndcX(p: WP, cam: WP, dir: WP, halfH: number): number {
  */
 export function mooseSpot(course: Course, aspect: number): { x: number; z: number; face: number } | null {
   const tee = course.teePos("gold"), { cam, dir } = teeCam(tee, course.pin), { h } = lensHalf(aspect);
+  // portrait phones keep their button column at the right edge (ndc > ~0.66): aim the moose just inside it
+  const nT = aspect < 1 ? 0.44 : 0.62;
   const spec = SPECIES.moose; let best: { x: number; z: number; face: number } | null = null, bs = -Infinity;
   for (let f = 22; f <= 46; f += 1) for (let l = 2; l <= 40; l += 0.5) {
     const x = tee.x + dir.x * f - dir.z * l, z = tee.z + dir.z * f + dir.x * l;
     const d = Math.hypot(x - tee.x, z - tee.z); if (d < 25 || d > 45) continue;
-    const n = ndcX({ x, z }, cam, dir, h); if (n < 0.45 || n > 0.8) continue;
+    const n = ndcX({ x, z }, cam, dir, h); if (n < 0.36 || n > 0.8) continue;
     const surf = course.surfaceAt(x, z); if (surf === "fairway") continue;
     if (!clearOf(course, x, z, spec.radius + 0.8) || !clearOfTrunks(course, x, z, spec.radius)) continue;
     const near = course.treesNear(x, z).reduce((m, t) => Math.min(m, Math.hypot(t.x - x, t.z - z)), Infinity);
     const slope = Math.abs(course.heightAt(x + 1.5, z) - course.heightAt(x - 1.5, z)) + Math.abs(course.heightAt(x, z + 1.5) - course.heightAt(x, z - 1.5));
-    const sc = -Math.abs(n - 0.62) * 3 - Math.abs(d - 33) / 12 - (near < 14 ? 0 : 0.6) - (near < 4 ? 0.8 : 0) - slope * 0.8;
+    const sc = -Math.abs(n - nT) * 3 - Math.abs(d - 33) / 12 - (near < 14 ? 0 : 0.6) - (near < 4 ? 0.8 : 0) - slope * 0.8;
     if (sc > bs) { bs = sc; const toTee = Math.atan2(tee.z - z, tee.x - x); best = { x, z, face: toTee + 1.25 }; } // broadside-ish to the tee, head turned to it
   }
   return best;

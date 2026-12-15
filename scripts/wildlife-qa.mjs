@@ -23,6 +23,8 @@ await G(() => window.__golf.world.ready);
 await page.waitForTimeout(1500);
 await G(() => document.getElementById("start").click());
 await page.waitForTimeout(500);
+// the GLB animals load asynchronously: wait (real time) until every actor on the hole has its model
+await page.waitForFunction(() => { const i = window.__wildlife && window.__wildlife.info; return !i || i.every((a) => a.ready); }, null, { timeout: 60000, polling: 200 }).catch(() => console.log("models not ready"));
 await G(() => { window.__manual = true; window.__now = performance.now() + 120000; });
 const render = async (n = 2) => { const t = Date.now(); for (let i = 0; i < n; i++) { await page.waitForFunction(() => window.__rafq.length > 0, null, { timeout: 240000, polling: 50 }); await G(() => { window.__now += 1000 / 30; const q = window.__rafq.splice(0); q.forEach((cb) => cb(window.__now)); }); } if (n > 5) console.log("render", n, ((Date.now() - t) / n).toFixed(0) + "ms/frame"); };
 const snap = async (name) => { await render(3); await page.screenshot({ path: out + name + "-" + TAG + ".png" }); console.log("shot", name, JSON.stringify(await G(() => ({ mode: window.__golf.mode, hole: window.__golf.courseHole, cam: window.__golf.world.camera.position.toArray().map((v) => +v.toFixed(1)), wild: window.__wildlife.info })))); };

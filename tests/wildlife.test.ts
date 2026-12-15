@@ -112,6 +112,7 @@ describe("hole 17 moose", () => {
       expect(cartDistance(c17, m.x, m.z)).toBeGreaterThan(SPECIES.moose.radius);
       const { cam, dir } = teeCam(tee, c17.pin), { h } = lensHalf(aspect), n = ndcX(m, cam, dir, h);
       expect(n).toBeGreaterThan(1 / 3); expect(n).toBeLessThan(0.85);
+      if (aspect < 1) expect(n).toBeLessThan(0.58); // clear of the phone HUD button column at the right edge
       // and still in the frame with the aim turned the full +-8 deg on a wide screen
       if (aspect > 1) for (const yy of [-8, 8]) { const a = (yy * Math.PI) / 180, d2 = { x: dir.x * Math.cos(a) - dir.z * Math.sin(a), z: dir.x * Math.sin(a) + dir.z * Math.cos(a) }; expect(Math.abs(ndcX(m, cam, d2, h))).toBeLessThan(0.95); }
     });
